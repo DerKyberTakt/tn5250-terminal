@@ -1,4 +1,7 @@
-import { CODEPAGE_TABLES } from './codepages.generated';
+import { CODEPAGE_TABLES as BASE_TABLES } from './codepages.generated';
+import { TIER1_DECODE_ONLY, TIER1_TABLES } from './codepages.tier1.generated';
+
+const CODEPAGE_TABLES: Record<number, string> = { ...BASE_TABLES, ...TIER1_TABLES };
 
 /** EBCDIC single-byte code page: byte <-> Unicode character. */
 /** What a byte that is not a printable character shows as (hollow box, as on ACS). */
@@ -11,9 +14,11 @@ export class CodePage {
     readonly ccsid: number,
     private readonly table: string,
   ) {
+    const decodeOnly = new Set(TIER1_DECODE_ONLY[ccsid] ?? []);
     for (let b = 255; b >= 0; b--) {
-      // Iterate downward so that lower byte values win when a character maps twice.
-      this.encodeMap.set(table.charAt(b), b);
+      // Iterate downward so that lower byte values win when a character maps twice; a byte
+      // that is only a second place of a character is never where it encodes to.
+      if (!decodeOnly.has(b)) this.encodeMap.set(table.charAt(b), b);
     }
   }
 

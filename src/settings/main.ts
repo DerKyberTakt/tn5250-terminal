@@ -16,6 +16,7 @@ import {
 import type { AgentSettings, AgentStatus, HostToSettings, OpenTabInfo, SettingsToHost } from '../shared/settingsProtocol';
 import { buildDemoScreen } from '../engine/demoScreen';
 import { Renderer } from '../webview/renderer';
+import { CODE_PAGES } from '../shared/codepages';
 
 const vscode = acquireVsCodeApi();
 const app = document.getElementById('app') as HTMLDivElement;
@@ -340,33 +341,7 @@ const HELP: Partial<Record<Key, string>> = {
 };
 
 const YESNO = (key: Key, label: string, note?: string): FieldSpec => ({ kind: 'bool', key, label, note });
-const CODEPAGES: Array<[string, string]> = [
-  ['37', '037 United States'],
-  ['273', '273 Germany / Austria'],
-  ['277', '277 Denmark / Norway'],
-  ['278', '278 Finland / Sweden'],
-  ['280', '280 Italy'],
-  ['284', '284 Spain / Latin America'],
-  ['285', '285 United Kingdom'],
-  ['297', '297 France'],
-  ['500', '500 International'],
-  ['870', '870 Latin-2: Czech, Slovak, Polish, Hungarian, Croatian, Romanian ...'],
-  ['871', '871 Iceland'],
-  ['875', '875 Greece'],
-  ['1025', '1025 Cyrillic'],
-  ['1026', '1026 Turkey'],
-  ['1140', '1140 United States (euro)'],
-  ['1141', '1141 Germany (euro)'],
-  ['1142', '1142 Denmark / Norway (euro)'],
-  ['1143', '1143 Finland / Sweden (euro)'],
-  ['1144', '1144 Italy (euro)'],
-  ['1145', '1145 Spain (euro)'],
-  ['1146', '1146 United Kingdom (euro)'],
-  ['1147', '1147 France (euro)'],
-  ['1148', '1148 International (euro)'],
-  ['1149', '1149 Iceland (euro)'],
-  ['1153', '1153 Latin-2 (euro)'],
-];
+const CODEPAGES: Array<[string, string]> = CODE_PAGES.map((c) => [String(c.ccsid), c.label]);
 
 const whenEnhanced = (v: TerminalSettings): string | undefined => (v.uiMode === 'enhanced' ? 'Not used in the Enhanced screen style.' : undefined);
 const whenClassic = (v: TerminalSettings): string | undefined => (v.uiMode === 'classic' ? 'Not used in the Classic screen style.' : undefined);
