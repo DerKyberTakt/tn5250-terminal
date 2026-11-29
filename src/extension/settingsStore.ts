@@ -133,6 +133,7 @@ tabIcon: 'tabs.icon',
   keyClick: 'behavior.keyClick',
   errorSound: 'behavior.errorSound',
   pcCommands: 'behavior.pcCommands',
+  subfileScrollBar: 'display.subfileScrollBar',
   keymap: 'keyboard.keymap',
   keyWarningsIgnored: 'keyboard.warningsIgnored',
 };

@@ -177,6 +177,8 @@ tabIcon: string;
   errorSound: boolean;
   /** What to do with PC commands the host sends through STRPCCMD (PC Organizer). */
   pcCommands: PcCommandPolicy;
+  /** Draw a scroll bar beside every subfile (More... / Bottom), not only the ones the host defines. */
+  subfileScrollBar: boolean;
 
   /** Key name -> action overrides on top of the ACS layout; null unbinds a key. */
   keymap: Record<string, KeyAction | null>;
@@ -316,6 +318,7 @@ tabIcon: '',
   keyClick: false,
   errorSound: false,
   pcCommands: 'ask',
+  subfileScrollBar: false,
 
   keymap: {},
   keyWarningsIgnored: [],

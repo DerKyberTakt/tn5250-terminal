@@ -333,6 +333,8 @@ const HELP: Partial<Record<Key, string>> = {
   typeAhead:
     'Keys pressed while the keyboard is locked (X SYSTEM) are kept and replayed when the host unlocks it, so you can type the next screen before it appears. An error message or Reset discards them.',
   mouseWheelPaging: 'The mouse wheel presses Page Up and Page Down (Roll). Ctrl+wheel always zooms.',
+  subfileScrollBar:
+    'Off by default: only a scroll bar the host defines (SFLEND(*SCRBAR)) is drawn. On: the emulator also draws a scroll bar beside every list that shows More..., Bottom or + at its end, even when the display file asks for none. The thumb follows the pages the host has shown and can be dragged. A scroll bar the host defines itself is always shown and can also be dragged.',
   pcCommands:
     'Host programs can ask the PC to run a command (STRPCCMD, PC Organizer), usually START with a web address. Open links: http(s) links open in the browser at once, anything else asks first. Always ask: every command asks. Run everything: nothing asks, so the host (or anyone who controls it) can run any command on this PC. Off: the host shows its "PCO.EXE is not active" screen instead.',
   keyboardType: 'The KBDTYPE the host is told with the workstation name (CRTDEVDSP keyboard type, 3 letters: USB US, AGB German, UKB UK, FAB French ...). Blank sends the type IBM lists for the host code page; set it when your country shares a code page with others (500, 277, 278, 284, 297).',
@@ -419,6 +421,7 @@ const PAGES: Array<{ id: string; title: string; group: string; fields: FieldSpec
       { kind: 'heading', label: 'Viewing' },
       { kind: 'select', key: 'columnSeparators', label: 'Column Separators', options: [['dot', 'Dot'], ['line', 'Line'], ['none', 'None']] },
       YESNO('showStatusLine', 'Status Bar (OIA)'),
+      YESNO('subfileScrollBar', 'Scroll bar on every subfile (More... / Bottom)'),
     ],
   },
   {
