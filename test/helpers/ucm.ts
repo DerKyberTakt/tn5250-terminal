@@ -14,6 +14,8 @@ export interface UcmEntry {
   code: number;
   bytes: number[];
   flag: number;
+  /** More than one character on the line (a base character and a combining mark, JIS2004 in 1399). */
+  sequence: boolean;
 }
 
 export function readUcmFixture(ccsid: number): UcmEntry[] {
@@ -37,7 +39,7 @@ export function readUcmFixture(ccsid: number): UcmEntry[] {
         .filter((h) => h.length > 0)
         .map((h) => parseInt(h, 16));
       const flag = parseInt(flagText.slice(1), 10);
-      out.push({ code, bytes, flag });
+      out.push({ code, bytes, flag, sequence: head.indexOf('><') >= 0 });
     }
   }
   return out;

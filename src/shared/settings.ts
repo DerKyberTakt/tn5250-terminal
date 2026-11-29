@@ -32,6 +32,14 @@ export interface TerminalSettings {
   codePage: number;
   /** KBDTYPE sent to the host with the workstation name (3 letters, e.g. USB); empty = the one IBM lists for the code page. */
   keyboardType: string;
+  /**
+   * Double-byte display (beta): announce IBM-5555-C01 (24 x 80 only), send the language and the
+   * keyboard values, read SO ... SI text, draw double-byte characters over two cells. Typing
+   * double-byte text is not in this step. Off by default: nothing changes then.
+   */
+  dbcs: boolean;
+  /** The host code page of the double-byte language: 930, 939, 1399 (Japanese), 933, 1364 (Korean), 935, 1388 (Simplified Chinese), 937, 1371 (Traditional Chinese). */
+  dbcsCodePage: number;
   autoConnect: boolean;
   autoReconnect: boolean;
   connectTimeoutSeconds: number;
@@ -201,6 +209,8 @@ export const SETTINGS_DEFAULTS: TerminalSettings = {
   screenSize: '24x80',
   codePage: 37,
   keyboardType: '',
+  dbcs: false,
+  dbcsCodePage: 930,
   autoConnect: true,
   autoReconnect: false,
   connectTimeoutSeconds: 15,
@@ -398,6 +408,8 @@ export const CONNECTION_FIELDS = [
   'screenSize',
   'codePage',
   'keyboardType',
+  'dbcs',
+  'dbcsCodePage',
   'connectTimeoutSeconds',
   'keepAlive',
   'typeAhead',
@@ -422,6 +434,8 @@ export const CONNECTION_FIELD_LABELS: Record<ConnectionField, string> = {
   screenSize: 'Screen Size',
   codePage: 'Host Code Page',
   keyboardType: 'Keyboard type',
+  dbcs: 'Double-byte display (beta)',
+  dbcsCodePage: 'Double-byte host code page',
   connectTimeoutSeconds: 'Connection Timeout',
   keepAlive: 'Keep-Alive',
   typeAhead: 'Type-ahead',

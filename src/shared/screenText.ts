@@ -1,6 +1,7 @@
 import { ATTR_NORMAL, decodeAttribute, isAttribute } from '../engine/attributes';
 import type { KeyAction } from './keymap';
 import type { ScreenSnapshot } from './protocol';
+import { WIDE_CONT, isContinuation, wideGlyphAt } from './wide';
 
 const NULL = '\u0000';
 
@@ -301,4 +302,55 @@ export function detectSubfiles(s: Pick<ScreenSnapshot, 'rows' | 'cols' | 'text' 
     row = row + 1;
   }
   return out;
+}
+
+/** A rectangle of cells, inclusive. */
+export interface CellRect {
+  row1: number;
+  col1: number;
+  row2: number;
+  col2: number;
+}
+
+/**
+ * Widens a rectangle so that it does not cut a double-byte character (beta): a left edge on the
+ * second cell of one moves to its first cell, a right edge on the first cell moves to the second.
+ */
+export function wholeWideCharacters(s: Pick<ScreenSnapshot, 'rows' | 'cols' | 'text'>, r: CellRect): CellRect {
+  let { col1, col2 } = r;
+  if (isContinuation(s.text, r.row1 * s.cols + col1) && col1 > 0) col1 -= 1;
+  // Each row has its own edge: the widest right edge wins, so a character on any row is whole.
+  for (let row = r.row1; row <= r.row2; row++) {
+    if (col2 + 1 < s.cols && wideGlyphAt(s.text, row * s.cols + col2) !== undefined) {
+      col2 += 1;
+      break;
+    }
+  }
+  for (let row = r.row1; row <= r.row2; row++) {
+    if (col1 > 0 && isContinuation(s.text, row * s.cols + col1)) {
+      col1 -= 1;
+      break;
+    }
+  }
+  return { row1: r.row1, row2: r.row2, col1, col2 };
+}
+
+/**
+ * The text of the cells of a rectangle, one line per row, as Copy puts it on the clipboard:
+ * nulls and non-display cells are blanks, the second cell of a double-byte character adds
+ * nothing (a double-byte character is copied once), and trailing blanks are dropped on request.
+ */
+export function cellsText(s: Pick<ScreenSnapshot, 'cols' | 'text'>, r: CellRect, nondisplay: (idx: number) => boolean, trimTrailing = true): string {
+  const lines: string[] = [];
+  for (let row = r.row1; row <= r.row2; row++) {
+    let line = '';
+    for (let col = r.col1; col <= r.col2; col++) {
+      const idx = row * s.cols + col;
+      const ch = s.text.charAt(idx);
+      if (ch === WIDE_CONT) continue;
+      line += ch === NULL || nondisplay(idx) ? ' ' : ch;
+    }
+    lines.push(trimTrailing ? line.trimEnd() : line);
+  }
+  return lines.join('\n');
 }

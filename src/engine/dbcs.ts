@@ -1,0 +1,205 @@
+/**
+ * Double-byte (DBCS) display, BETA step 1: what a host with a Japanese, Korean, Simplified or
+ * Traditional Chinese language reads and shows. Nothing here has been tried against a real
+ * system; every place that rests on a reading of the documentation instead of a trace is
+ * marked UNCONFIRMED.
+ *
+ * Data on the wire is EBCDIC "mixed" text: single-byte characters, and double-byte characters
+ * between SO (X'0E') and SI (X'0F'). The regeneration buffer keeps one byte per cell, as for a
+ * single-byte host: SO and SI each take a cell (drawn blank; UNCONFIRMED, item 6c) and a
+ * double-byte character takes two cells, so what the host sends back for a field is exactly
+ * what the buffer holds. Only the view of the buffer (the snapshot) decodes it.
+ */
+import { isAttribute } from './attributes';
+import { CodePage, UNPRINTABLE } from './codepage';
+import { KEYBOARD_TYPES } from './nls';
+import { WIDE_CONT } from '../shared/wide';
+
+/** The tables of one mixed code page, as src/engine/dbcs/cpNNN.generated.ts export them. */
+export interface DbcsTables {
+  /** 256 characters, index = single byte; U+001A where the page assigns none. */
+  sb: string;
+  /** Lead byte -> 191 UTF-16 units for the trail bytes X'40'..X'FE'; U+FFFF = no character (or one beyond the BMP, see dbx). */
+  db: Record<number, string>;
+  /** lead * 256 + trail -> code point, for the characters beyond U+FFFF. */
+  dbx: Record<number, number>;
+  /** lead * 256 + trail of the pairs ICU maps to a base character plus a combining mark (JIS2004 in 1399): only the base character is shown. */
+  baseOnly?: number[];
+}
+
+export { WIDE_CONT, isContinuation, wideGlyphAt } from '../shared/wide';
+
+/** What a cell is, as the view of the buffer sees it. */
+export const CELL_NARROW = 0;
+export const CELL_WIDE = 1;
+export const CELL_CONTINUATION = 2;
+/** SO or SI: a cell of its own, drawn blank. */
+export const CELL_SHIFT = 3;
+
+export const SO = 0x0e;
+export const SI = 0x0f;
+
+export type DbcsLetter = 'J' | 'K' | 'S' | 'C';
+
+/** A host code page the beta offers. */
+export interface DbcsLanguage {
+  ccsid: number;
+  letter: DbcsLetter;
+  /** What the list shows. */
+  label: string;
+  /** Keyboard type sent with the sign-on (IBM's national language keyboard table). */
+  kbdType: string;
+}
+
+/**
+ * The double-byte host code pages, by language. IBMIGCFEAT is `2424` + letter + `0` (RFC 4777
+ * section 8: J Japanese, K Korean, S Simplified Chinese, C Traditional Chinese). The keyboard
+ * type: JKB for Japanese Katakana pages (930), JPB for the Latin extended ones (939, 1399),
+ * KOB, RCB, TAB. UNCONFIRMED: which of these the host wants for a given CCSID.
+ */
+export const DBCS_LANGUAGES: readonly DbcsLanguage[] = [
+  { ccsid: 930, letter: 'J', label: '930 Japanese (Katakana-Kanji)', kbdType: 'JKB' },
+  { ccsid: 939, letter: 'J', label: '939 Japanese (Latin-Kanji)', kbdType: 'JPB' },
+  { ccsid: 1399, letter: 'J', label: '1399 Japanese (Latin-Kanji, euro, JIS2004)', kbdType: 'JPB' },
+  { ccsid: 933, letter: 'K', label: '933 Korean', kbdType: 'KOB' },
+  { ccsid: 1364, letter: 'K', label: '1364 Korean (euro)', kbdType: 'KOB' },
+  { ccsid: 935, letter: 'S', label: '935 Simplified Chinese', kbdType: 'RCB' },
+  { ccsid: 1388, letter: 'S', label: '1388 Simplified Chinese (GB18030 characters)', kbdType: 'RCB' },
+  { ccsid: 937, letter: 'C', label: '937 Traditional Chinese', kbdType: 'TAB' },
+  { ccsid: 1371, letter: 'C', label: '1371 Traditional Chinese (euro)', kbdType: 'TAB' },
+];
+
+export function dbcsLanguage(ccsid: number): DbcsLanguage | undefined {
+  return DBCS_LANGUAGES.find((l) => l.ccsid === ccsid);
+}
+
+/** The terminal type of the double-byte colour display, 24 x 80 only (RFC 1205: IBM-5555-C01). */
+export const DBCS_TERMINAL_TYPE = 'IBM-5555-C01';
+
+/** The NEW-ENVIRON values a double-byte session sends. */
+export interface DbcsEnvironment {
+  /** IBMIGCFEAT: `2424` + the language letter + `0`. */
+  feature: string;
+  kbdType: string;
+  /** CODEPAGE and CHARSET of the keyboard type's row in IBM's table (the single-byte code page and character set id). */
+  codePage: number;
+  charset: string;
+}
+
+export function dbcsEnvironment(ccsid: number, keyboardOverride = ''): DbcsEnvironment | undefined {
+  const lang = dbcsLanguage(ccsid);
+  if (!lang) return undefined;
+  const kbdType = keyboardOverride.trim().toUpperCase() || lang.kbdType;
+  const row = KEYBOARD_TYPES.find((k) => k.type === kbdType);
+  if (!row) return undefined;
+  return { feature: `2424${lang.letter}0`, kbdType, codePage: row.ccsid, charset: row.charset };
+}
+
+/** The result of reading a buffer: one character (or marker) per cell, and what each cell is. */
+export interface DbcsView {
+  text: string;
+  kinds: Uint8Array;
+}
+
+export class DbcsDecoder {
+  readonly codePage: CodePage;
+
+  constructor(
+    readonly ccsid: number,
+    private readonly tables: DbcsTables,
+  ) {
+    this.codePage = CodePage.fromTable(ccsid, tables.sb);
+  }
+
+  /** The character of a double-byte pair, or undefined when the page has none (X'4040' is the double-byte space). */
+  pair(lead: number, trail: number): string | undefined {
+    const row = this.tables.db[lead];
+    if (!row || trail < 0x40 || trail > 0xfe) return undefined;
+    const c = row.charAt(trail - 0x40);
+    if (c !== '￿') return c;
+    const x = this.tables.dbx[lead * 256 + trail];
+    return x === undefined ? undefined : String.fromCodePoint(x);
+  }
+
+  /**
+   * Reads the buffer. `graphic[i]` = 1 marks cells of a graphic field (FCW X'8220'): pairs
+   * with no SO or SI. `hidden[i]` = 1 marks the cells of a non-display field: they come out as
+   * blanks and are never read as double-byte data, so a hidden field cannot show through.
+   * A new attribute byte ends double-byte mode (every field starts single-byte).
+   */
+  read(buffer: Uint8Array, cols: number, graphic: Uint8Array, hidden: Uint8Array): DbcsView {
+    const size = buffer.length;
+    const out: string[] = new Array<string>(size);
+    const kinds = new Uint8Array(size);
+    let double = false;
+    let i = 0;
+    while (i < size) {
+      const b = buffer[i] as number;
+      const lastOfRow = i % cols === cols - 1;
+      if (hidden[i] === 1) {
+        out[i] = ' ';
+        double = false;
+        i += 1;
+      } else if (isAttribute(b)) {
+        out[i] = ' ';
+        double = false;
+        i += 1;
+      } else if (graphic[i] === 1 || double) {
+        if (!(graphic[i] === 1) && (b === SI || b === SO)) {
+          out[i] = ' ';
+          kinds[i] = CELL_SHIFT;
+          double = b === SO;
+          i += 1;
+        } else if (b < 0x40 && b !== 0x00) {
+          // Something that cannot lead a pair (a stray control byte): a box, one cell.
+          out[i] = UNPRINTABLE;
+          i += 1;
+        } else if (b === 0x00 && (graphic[i] !== 1 || (buffer[i + 1] ?? 1) !== 0x00)) {
+          out[i] = '\u0000';
+          i += 1;
+        } else if (b === 0x00) {
+          // Two nulls in a graphic field: an empty position of the field.
+          out[i] = '\u0000';
+          out[i + 1] = '\u0000';
+          i += 2;
+        } else {
+          const trail = buffer[i + 1];
+          const ok = !lastOfRow && trail !== undefined && trail >= 0x40 && !isAttribute(trail) && hidden[i + 1] !== 1 && !(graphic[i] !== 1 && (trail === SI || trail === SO));
+          if (!ok || trail === undefined) {
+            out[i] = UNPRINTABLE;
+            i += 1;
+          } else {
+            const g = this.pair(b, trail) ?? UNPRINTABLE;
+            kinds[i] = CELL_WIDE;
+            kinds[i + 1] = CELL_CONTINUATION;
+            if (g.length === 2) {
+              // Beyond the BMP: the surrogate pair spans the two cells.
+              out[i] = g.charAt(0);
+              out[i + 1] = g.charAt(1);
+            } else {
+              out[i] = g;
+              out[i + 1] = WIDE_CONT;
+            }
+            i += 2;
+          }
+        }
+      } else if (b === SO) {
+        out[i] = ' ';
+        kinds[i] = CELL_SHIFT;
+        double = true;
+        i += 1;
+      } else if (b === SI) {
+        out[i] = ' ';
+        kinds[i] = CELL_SHIFT;
+        i += 1;
+      } else if (b === 0) {
+        out[i] = '\u0000';
+        i += 1;
+      } else {
+        out[i] = this.codePage.decode(b);
+        i += 1;
+      }
+    }
+    return { text: out.join(''), kinds };
+  }
+}

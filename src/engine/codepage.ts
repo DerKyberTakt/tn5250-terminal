@@ -35,6 +35,12 @@ export class CodePage {
     return cp;
   }
 
+  /** A page from a table the caller holds (the single-byte half of a double-byte page); not listed in supported(). */
+  static fromTable(ccsid: number, table: string): CodePage {
+    if (table.length !== 256) throw new RangeError(`code page ${ccsid}: a table has 256 characters`);
+    return new CodePage(ccsid, table);
+  }
+
   static supported(): number[] {
     return Object.keys(CODEPAGE_TABLES).map(Number);
   }

@@ -66,6 +66,11 @@ export interface TerminalInfo {
    * stays behind. False only for tests of the plain reply.
    */
   enhanced?: boolean;
+  /**
+   * Double-byte beta (terminal type IBM-5555-C01): the Query reply carries device type 5555,
+   * model C01 and byte 52 = B'001' (presentation screen DBCS capability only, RFC 1205 section 5).
+   */
+  dbcs?: boolean;
 }
 
 /** Structured field types of class D9 that the enhanced interface brings. */
@@ -1017,6 +1022,7 @@ export class DataStreamProcessor {
    */
   queryReply(): Uint8Array {
     const wide = this.info.terminalType.toUpperCase().startsWith('IBM-3477');
+    const dbcs = this.info.dbcs === true;
     const ebcdicDigits = (s: string): number[] => Array.from(s, (c) => this.codePage.encode(c));
     const enhanced = this.info.enhanced === true;
     const out = new Uint8Array(enhanced ? 67 : 61);
@@ -1026,15 +1032,23 @@ export class DataStreamProcessor {
       out[54] = 0x80;
     }
     out[29] = 0x01;
-    out.set(ebcdicDigits(wide ? '3477' : '3179'), 30);
-    out[34] = 0x00;
-    out.set(ebcdicDigits(wide ? 'FC' : '02'), 35);
+    if (dbcs) {
+      // Device type 5555, model C01 (three characters, bytes 34-36). UNCONFIRMED: the model field.
+      out.set(ebcdicDigits('5555'), 30);
+      out.set(ebcdicDigits('C01'), 34);
+    } else {
+      out.set(ebcdicDigits(wide ? '3477' : '3179'), 30);
+      out[34] = 0x00;
+      out.set(ebcdicDigits(wide ? 'FC' : '02'), 35);
+    }
     out[37] = 0x02;
     out.set([0x00, 0x61, 0x50, 0x00], 40);
     out[44] = 0xff;
     out[45] = 0xff;
     out[49] = 0x7b;
     out[50] = wide ? 0x31 : 0x11;
+    // Byte 52 bits 0-2: B'001' = presentation screen DBCS capability only (RFC 1205 section 5).
+    if (dbcs) out[52] = 0x20;
     return out;
   }
 }

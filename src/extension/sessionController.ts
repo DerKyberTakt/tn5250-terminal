@@ -1,5 +1,7 @@
 import type { PasteSettings } from '../shared/screenText';
 import type { PcCommandRequest } from '../engine/pco';
+import type { DbcsTables } from '../engine/dbcs';
+import { loadDbcsTables } from './dbcsLoader';
 import type { Field } from '../engine/screen';
 import { Session5250 } from '../engine/session';
 import { variantChars } from '../engine/variant';
@@ -25,6 +27,8 @@ export interface SessionControllerEvents {
    * (after the command exits when `wait` is set); the controller then presses Enter.
    */
   pcCommand?(kind: PcCommandKind, decision: Exclude<PcCommandDecision, 'ignore'>, wait: boolean): Promise<void>;
+  /** Loads the tables of a double-byte host code page (beta); the default reads dist/dbcs. */
+  dbcsTables?(ccsid: number): DbcsTables;
   /** The live PC command policy (settings page); the opening profile is used without it. */
   pcCommandPolicy?(): PcCommandPolicy;
   /** Password for bypass sign-on, if one is stored. */
@@ -77,6 +81,8 @@ export interface TraceEvent {
 }
 
 const TRACE_LIMIT = 5000;
+/** A double-byte (beta) session keeps every record: the trace is what finishes the beta, so it is not cut at TRACE_LIMIT. */
+const DBCS_TRACE_LIMIT = 200000;
 const NUL = String.fromCharCode(0);
 const LF = String.fromCharCode(10);
 const RECONNECT_DELAYS_MS = [2000, 5000, 10000, 20000, 30000];
@@ -120,11 +126,16 @@ export class SessionController {
     this.session = this.createSession();
   }
 
+  /** Tables of the double-byte host code page, loaded when the connection asks for the beta. */
+  private dbcsTables: DbcsTables | undefined;
+
   private createSession(): Session5250 {
+    const dbcs = this.profile.dbcs ? this.dbcsTables : undefined;
     return new Session5250(
       {
         screenSize: this.profile.screenSize,
-        codePage: this.profile.codePage,
+        codePage: dbcs ? this.profile.dbcsCodePage : this.profile.codePage,
+        dbcs,
         deviceName: this.profile.deviceName,
         keyboardType: this.profile.keyboardType,
         typeAhead: this.profile.typeAhead,
@@ -198,6 +209,16 @@ export class SessionController {
     }
     this.wantConnected = true;
     this.clearTimers();
+    if (this.profile.dbcs && !this.dbcsTables) {
+      try {
+        this.dbcsTables = (this.events.dbcsTables ?? loadDbcsTables)(this.profile.dbcsCodePage);
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err);
+        this.events.log(`double-byte tables for code page ${this.profile.dbcsCodePage} not loaded: ${why}`);
+        this.setStatus('disconnected', `Double-byte display (beta): the tables for code page ${this.profile.dbcsCodePage} could not be loaded`);
+        return;
+      }
+    }
     this.session = this.createSession();
     this.signonDone = false;
     this.signonSkipLogged = false;
@@ -491,7 +512,8 @@ export class SessionController {
       description: `TN5250 trace (${this.session.terminalType}) - ${this.profile.name}`,
       port: this.profile.port,
       term: this.session.terminalType,
-      negotiated: [],
+      negotiated: this.session.negotiation(),
+      ...(this.session.dbcs ? { dbcs: { codePage: this.profile.dbcsCodePage, note: 'double-byte display (beta); cells: SO and SI one blank cell each, a double-byte character two cells (UNCONFIRMED)' } } : {}),
       records: this.trace.filter((e) => e.dir === 'in' && e.hex.endsWith('ffef')).length,
       events: this.trace,
     };
@@ -527,7 +549,8 @@ export class SessionController {
 
   private record(dir: 'in' | 'out', bytes: Uint8Array): void {
     this.trace.push({ t: Date.now() - this.traceStart, dir, hex: hex(bytes) });
-    if (this.trace.length > TRACE_LIMIT) this.trace.splice(0, this.trace.length - TRACE_LIMIT);
+    const limit = this.profile.dbcs ? DBCS_TRACE_LIMIT : TRACE_LIMIT;
+    if (this.trace.length > limit) this.trace.splice(0, this.trace.length - limit);
   }
 
   private setStatus(status: ConnectionStatus, detail: string, info: ConnectionInfo = { attempt: this.reconnectAttempt }): void {

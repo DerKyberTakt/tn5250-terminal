@@ -1,6 +1,6 @@
 import { ATTR_NORMAL, decodeAttribute, isAttribute, type Color } from '../engine/attributes';
 import type { ScreenSnapshot, SnapshotScrollBar, SnapshotWindow } from '../shared/protocol';
-import { decoratedFieldCells, detectSubfiles, fieldRanges, keyLabelsIn, markedFieldRanges, rowText, urlsIn, visibleRows, type FieldRange, type SubfileArea } from '../shared/screenText';
+import { cellsText, decoratedFieldCells, detectSubfiles, wholeWideCharacters, fieldRanges, keyLabelsIn, markedFieldRanges, rowText, urlsIn, visibleRows, type FieldRange, type SubfileArea } from '../shared/screenText';
 import type { FindMatch } from '../shared/screenFind';
 import type { ColumnSeparators, CursorStyle, WatermarkPosition } from '../shared/settings';
 import { highlightScreen, Tok } from '../shared/sourceHighlight';
@@ -8,6 +8,7 @@ import { inferTextWindows } from '../shared/textWindows';
 import { fitFont, shrinkScale } from './fit';
 import { placeWatermark, tileWatermark } from './watermark';
 import { scrollBarGeometry, scrollBarHit, type Rect, type ScrollBarGeometry, type ScrollHit } from './gui';
+import { WIDE_CONT, isContinuation, wideGlyphAt } from '../shared/wide';
 import { nextPaging, pagingBar, type PageView, type PagingState } from './subfilePaging';
 
 /** The lists whose page is remembered while another screen is shown. */
@@ -698,16 +699,20 @@ export class Renderer {
         else ctx.fillRect(x, y + this.cellH - 2, 1, 1);
       }
       const hidden = current.blink && this.options.blinkText === 'blink' && !this.blinkOn;
-      if (ch !== NULL && ch !== ' ' && !hidden) {
+      if (ch !== NULL && ch !== ' ' && ch !== WIDE_CONT && !hidden && !isContinuation(s.text, i)) {
+        // Double-byte beta: a double-byte character is one glyph across two cells.
+        const glyph = wideGlyphAt(s.text, i);
+        const shown = glyph ?? ch;
+        const span = glyph ? this.cellW * 2 : undefined;
         const onBox = selectedMask?.[i] === 1;
         ctx.fillStyle = current.reverse ? this.theme.background : onBox ? selectionFg : fg;
         if (glow && !onBox) {
           ctx.shadowColor = this.theme.enhanced.glowColor || fg;
           ctx.shadowBlur = this.theme.enhanced.glowStrength;
-          ctx.fillText(ch, x, y + this.cellH / 2);
+          ctx.fillText(shown, x, y + this.cellH / 2, span);
           ctx.shadowBlur = 0;
         }
-        ctx.fillText(ch, x, y + this.cellH / 2);
+        ctx.fillText(shown, x, y + this.cellH / 2, span);
       }
     }
 
@@ -737,15 +742,17 @@ export class Renderer {
       const x = this.x(col);
       const y = this.y(row);
       ctx.fillStyle = this.theme.cursor;
+      const cursorGlyph = wideGlyphAt(s.text, row * cols + col);
+      const cursorW = cursorGlyph ? this.cellW * 2 : this.cellW;
       if (this.options.cursorStyle === 'underline') {
-        ctx.fillRect(x, y + this.cellH - 3, this.cellW + 0.5, 2);
+        ctx.fillRect(x, y + this.cellH - 3, cursorW + 0.5, 2);
       } else {
-        ctx.fillRect(x, y, this.cellW + 0.5, this.cellH);
+        ctx.fillRect(x, y, cursorW + 0.5, this.cellH);
         const idx = row * cols + col;
-        const ch = s.text.charAt(idx);
-        if (ch !== ' ' && ch !== NULL && !this.attributeAt(idx).nondisplay) {
+        const ch = cursorGlyph ?? s.text.charAt(idx);
+        if (ch !== ' ' && ch !== NULL && ch !== WIDE_CONT && !this.attributeAt(idx).nondisplay) {
           ctx.fillStyle = this.theme.background;
-          ctx.fillText(ch, x, y + this.cellH / 2);
+          ctx.fillText(ch, x, y + this.cellH / 2, cursorGlyph ? cursorW : undefined);
         }
       }
     }
@@ -1249,20 +1256,25 @@ export class Renderer {
 
   extendSelection(row: number, col: number): void {
     if (!this.anchor) return;
-    this.selection = {
+    this.selection = this.wholeWide({
       row1: Math.min(this.anchor.row, row),
       col1: Math.min(this.anchor.col, col),
       row2: Math.max(this.anchor.row, row),
       col2: Math.max(this.anchor.col, col),
-    };
+    });
     this.draw();
   }
 
   /** Selects cells col1..col2 (inclusive) on a row, e.g. a double-clicked word. */
   selectRange(row: number, col1: number, col2: number): void {
     this.anchor = undefined;
-    this.selection = { row1: row, col1, row2: row, col2 };
+    this.selection = this.wholeWide({ row1: row, col1, row2: row, col2 });
     this.draw();
+  }
+
+  /** A selection never cuts a double-byte character in two (beta). */
+  private wholeWide(r: { row1: number; col1: number; row2: number; col2: number }): { row1: number; col1: number; row2: number; col2: number } {
+    return this.screen ? wholeWideCharacters(this.screen, r) : r;
   }
 
   endSelection(): void {
@@ -1300,16 +1312,6 @@ export class Renderer {
     const s = this.screen;
     if (!s) return '';
     const r = this.selection ?? { row1: 0, col1: 0, row2: s.rows - 1, col2: s.cols - 1 };
-    const lines: string[] = [];
-    for (let row = r.row1; row <= r.row2; row++) {
-      let line = '';
-      for (let col = r.col1; col <= r.col2; col++) {
-        const idx = row * s.cols + col;
-        const ch = s.text.charAt(idx);
-        line += ch === NULL || this.attributeAt(idx).nondisplay ? ' ' : ch;
-      }
-      lines.push(trimTrailing ? line.trimEnd() : line);
-    }
-    return lines.join('\n');
+    return cellsText(s, r, (idx) => this.attributeAt(idx).nondisplay, trimTrailing);
   }
 }

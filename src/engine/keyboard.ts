@@ -1,4 +1,5 @@
 import type { CodePage } from './codepage';
+import { CELL_NARROW } from './dbcs';
 import { AID_ROLL_DOWN, AID_ROLL_LEFT, AID_ROLL_RIGHT, AID_ROLL_UP, type DataStreamProcessor } from './datastream';
 import { FLAG_ATN, FLAG_SRQ, FLAG_TRQ, OP_NOOP, OP_PUT_GET } from './gds';
 import type { Field, Screen } from './screen';
@@ -73,6 +74,8 @@ export const OPERATOR_ERRORS: Record<string, string> = {
   '0019': 'Dup or Field Mark not allowed in this field',
   '0020': 'Field exit required to leave this field',
   '0026': 'Field minus requires a numeric last digit',
+  // Double-byte beta: not an IBM code.
+  DBCS: 'Double-byte typing is not in the beta yet',
 };
 
 /** Keys the host accepts while the keyboard is locked: they interrupt whatever the host is doing. */
@@ -798,6 +801,7 @@ export class Keyboard {
       this.error('0020');
       return;
     }
+    if (this.dbcsBlocks(f, set)) return;
     if (!this.validChar(f, ch)) return;
     const text = f.monocase ? ch.toUpperCase() : ch;
     const byte = this.codePage.encode(text);
@@ -833,6 +837,24 @@ export class Keyboard {
     const next = this.nextField(cells[cells.length - 1]!);
     if (next) this.state.autoAdvanced = true;
     this.moveToField(next);
+  }
+
+  /**
+   * Double-byte beta: typing is single-byte only. A double-byte-only or graphic field, a cursor
+   * on a double-byte character or on a shift (SO, SI) cell, and insert mode in a field that holds
+   * any of them are refused with the keyboard error state; single-byte typing elsewhere works as it does
+   * without the beta.
+   */
+  private dbcsBlocks(f: Field, set: Field[]): boolean {
+    const s = this.screen;
+    const view = s.dbcsView();
+    if (!view) return false;
+    let blocked = f.dbcsKind === 'only' || f.dbcsKind === 'graphic' || view.kinds[s.cursor] !== CELL_NARROW;
+    if (!blocked && this.state.insert) {
+      blocked = s.cellsOf(set).some((a) => view.kinds[a] !== CELL_NARROW);
+    }
+    if (blocked) this.error('DBCS');
+    return blocked;
   }
 
   /** End of Field: the cursor goes just after the last typed character of the field (set). */
@@ -970,7 +992,8 @@ export class Keyboard {
     const s = this.screen;
     const edit = this.editSet();
     if (!edit) return;
-    const { set, cells, idx } = edit;
+    const { f, set, cells, idx } = edit;
+    if (this.dbcsBlocks(f, set)) return;
     // Past the end of a full field the cursor is after the last character: Backspace
     // removes that character (PC style, like everywhere else in the field).
     if (this.pastEnd) {
@@ -993,6 +1016,7 @@ export class Keyboard {
       this.error('0005');
       return;
     }
+    if (this.dbcsBlocks(edit.f, edit.set)) return;
     this.shiftLeft(edit.cells, edit.idx);
     this.setMdt(edit.set);
     this.reflow(edit.set, edit.cells);

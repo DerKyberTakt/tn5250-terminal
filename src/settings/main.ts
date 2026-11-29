@@ -18,6 +18,7 @@ import { buildDemoScreen } from '../engine/demoScreen';
 import { Renderer } from '../webview/renderer';
 import { codePageOptions, filterBy, keyboardOptions, type ListOption } from '../shared/listFilter';
 import { hostNls } from '../engine/nls';
+import { DBCS_LANGUAGES } from '../engine/dbcs';
 
 const vscode = acquireVsCodeApi();
 const app = document.getElementById('app') as HTMLDivElement;
@@ -340,6 +341,8 @@ const HELP: Partial<Record<Key, string>> = {
     'Off by default: only a scroll bar the host defines (SFLEND(*SCRBAR)) is drawn. On: the emulator also draws a scroll bar beside every list that shows More..., Bottom or + at its end, even when the display file asks for none. The thumb follows the pages the host has shown and can be dragged. A scroll bar the host defines itself is always shown and can also be dragged.',
   pcCommands:
     'Host programs can ask the PC to run a command (STRPCCMD, PC Organizer), usually START with a web address. Open links: http(s) links open in the browser at once, anything else asks first. Always ask: every command asks. Run everything: nothing asks, so the host (or anyone who controls it) can run any command on this PC. Off: the host shows its "PCO.EXE is not active" screen instead.',
+  dbcs: 'Beta. Japanese, Korean and Chinese IBM i systems send double-byte text (between shift-out and shift-in bytes). On: the terminal announces IBM-5555-C01 (24x80 only), tells the host the language, and draws double-byte characters across two cells. Sign on by typing single-byte text; typing double-byte text is not in this beta. It has not been tested against a real system: File > Save Trace… (desktop) or Save Trace (VS Code) after a session helps finish it.',
+  dbcsCodePage: 'The CCSID of the host’s double-byte language: 930, 939 (Latin), 1399 Japanese; 933, 1364 Korean; 935, 1388 Simplified Chinese; 937, 1371 Traditional Chinese. Find it with DSPSYSVAL QCCSID or the CCSID of your user profile. Beta.',
   keyboardType: 'The KBDTYPE the host is told with the workstation name (CRTDEVDSP keyboard type, 3 letters: USB US, AGB German, UKB UK, FAB French ...). Automatic (the first entry, shown with its value) sends the type IBM lists for the host code page; pick another from the list of IBM keyboard types by country when your country shares a code page with others (500, 277, 278, 284, 297).',
   tlsCaFile: 'A PEM file with the certificate authority that signed the host certificate, for example the local CA of the IBM i Digital Certificate Manager. Checked together with the system root certificates.',
   tlsPinnedCertificate: 'The one host certificate this session accepts, by SHA-256 fingerprint. Filled in by "Trust this certificate" after a refused certificate; it then replaces the chain check for this session. Clear it to go back to the normal check, for example after the host got a new certificate.',
@@ -361,9 +364,12 @@ const PAGES: Array<{ id: string; title: string; group: string; fields: FieldSpec
       { kind: 'number', key: 'port', label: 'Destination Port', min: 1, max: 65535 },
       { kind: 'select', key: 'tls', label: 'Protocol', options: [['false', 'Telnet'], ['true', 'Telnet over TLS (telnet-ssl, usually port 992)']] },
       { kind: 'text', key: 'deviceName', label: 'Workstation ID', placeholder: 'blank = assigned by the host' },
-      { kind: 'select', key: 'screenSize', label: 'Screen Size', options: [['24x80', '24x80 (IBM-3179-2)'], ['27x132', '27x132 (IBM-3477-FC)']] },
-      { kind: 'filterList', key: 'codePage', label: 'Host Code Page', list: 'codePage' },
+      { kind: 'select', key: 'screenSize', label: 'Screen Size', options: [['24x80', '24x80 (IBM-3179-2)'], ['27x132', '27x132 (IBM-3477-FC)']], lockedWhen: (v) => (v.dbcs ? 'The double-byte display (beta) is 24x80 only (IBM-5555-C01); 27x132 is refused in this mode.' : undefined) },
+      { kind: 'filterList', key: 'codePage', label: 'Host Code Page', list: 'codePage', lockedWhen: (v) => (v.dbcs ? 'The double-byte host code page below is used while the double-byte display (beta) is on.' : undefined) },
       { kind: 'filterList', key: 'keyboardType', label: 'Keyboard type', list: 'keyboardType' },
+      YESNO('dbcs', 'Double-byte display (beta)'),
+      { kind: 'select', key: 'dbcsCodePage', label: 'Language and host code page (beta)', options: DBCS_LANGUAGES.map((l) => [String(l.ccsid), l.label]), showIf: 'dbcs' },
+      { kind: 'static', label: 'Beta', text: 'Japanese, Korean and Chinese hosts: screens are drawn with double-byte characters across two cells. 24x80 only. You can sign on by typing single-byte text; typing double-byte text is not in the beta yet. Not tested against a real system: File > Save Trace… (desktop) or Save Trace (VS Code) after a session helps finish it.', showIf: 'dbcs' },
       YESNO('autoConnect', 'Auto-Connect'),
       YESNO('autoReconnect', 'Auto-Reconnect'),
       { kind: 'heading', label: 'Demo / test system' },

@@ -1,5 +1,6 @@
 import { ATTR_NORMAL, isAttribute } from './attributes';
 import type { CodePage } from './codepage';
+import { CELL_CONTINUATION, CELL_NARROW, type DbcsDecoder, type DbcsView } from './dbcs';
 import { choiceAt, isPushButtons, isSingleChoice, type GuiSelection } from './selection';
 import type { ScreenSnapshot } from '../shared/protocol';
 
@@ -118,6 +119,31 @@ export class Field {
     return undefined;
   }
 
+  /**
+   * Double-byte field control word (FCW X'82nn'): X'8200' DBCS-only, X'8220' DBCS-pure
+   * (graphic: pairs with no SO or SI), X'8240' DBCS-either, X'8280' DBCS-open. Any other
+   * X'82nn' (X'8281', X'82C0') is kept on the field and reported as 'other'; what those mean
+   * is not described anywhere found (UNCONFIRMED). Undefined: no double-byte word.
+   */
+  get dbcsKind(): 'only' | 'graphic' | 'either' | 'open' | 'other' | undefined {
+    for (const w of this.fcws) {
+      if ((w & 0xff00) !== 0x8200) continue;
+      switch (w) {
+        case 0x8200:
+          return 'only';
+        case 0x8220:
+          return 'graphic';
+        case 0x8240:
+          return 'either';
+        case 0x8280:
+          return 'open';
+        default:
+          return 'other';
+      }
+    }
+    return undefined;
+  }
+
   /** Word wrap entry field (FCW X'8680'). */
   get wordWrap(): boolean {
     return this.fcws.includes(0x8680);
@@ -228,6 +254,8 @@ export class Screen {
   selections: GuiSelection[] = [];
   /** 0-based row used for error messages (Write Error Code). */
   errorRow = 23;
+  /** Double-byte display (beta): reads the buffer as mixed text. Undefined = a single-byte session, nothing changes. */
+  dbcs: DbcsDecoder | undefined;
 
   get size(): number {
     return this.rows * this.cols;
@@ -410,15 +438,47 @@ export class Screen {
     }
   }
 
+  /** 1 for the cells of a non-display field (a password). */
+  private hiddenCells(): Uint8Array {
+    const hidden = new Uint8Array(this.size);
+    for (const f of this.fields) {
+      if ((f.attr & 0x07) === 0x07) hidden.fill(1, f.start, Math.min(f.end, this.size));
+    }
+    return hidden;
+  }
+
+  /** The buffer read as mixed double-byte text; undefined in a single-byte session. */
+  dbcsView(): DbcsView | undefined {
+    if (!this.dbcs) return undefined;
+    const graphic = new Uint8Array(this.size);
+    for (const f of this.fields) {
+      if (f.dbcsKind === 'graphic') graphic.fill(1, f.start, Math.min(f.end, this.size));
+    }
+    return this.dbcs.read(this.buffer, this.cols, graphic, this.hiddenCells());
+  }
+
+  /** What a cell is (CELL_NARROW ... CELL_SHIFT); always narrow in a single-byte session. */
+  cellKind(addr: number): number {
+    return this.dbcsView()?.kinds[addr] ?? CELL_NARROW;
+  }
+
+  /**
+   * Keeps the cursor off the second cell of a double-byte character: it moves on in the
+   * direction it came from (`from` = where it was), or back to the first cell when it did
+   * not move.
+   */
+  snapCursor(from: number): void {
+    const view = this.dbcsView();
+    if (!view || view.kinds[this.cursor] !== CELL_CONTINUATION) return;
+    this.cursor = this.cursor > from && this.cursor + 1 < this.size ? this.cursor + 1 : this.cursor - 1;
+  }
+
   toSnapshot(codePage: CodePage): ScreenSnapshot {
     let text = '';
     const attrs = new Array<number>(this.size).fill(0);
     // Non-display fields (passwords) leave the engine as blanks: the webview never holds
     // their characters, whatever it does with the snapshot.
-    const hidden = new Uint8Array(this.size);
-    for (const f of this.fields) {
-      if ((f.attr & 0x07) === 0x07) hidden.fill(1, f.start, Math.min(f.end, this.size));
-    }
+    const hidden = this.hiddenCells();
     for (let i = 0; i < this.size; i++) {
       const b = this.buffer[i] as number;
       if (isAttribute(b)) {
@@ -432,6 +492,9 @@ export class Screen {
         text += codePage.decode(b);
       }
     }
+    // Double-byte beta: the same buffer read as mixed text (the hidden cells stay blank).
+    const dbcs = this.dbcsView();
+    if (dbcs) text = dbcs.text;
     // Highlighted entry field: while the cursor is in it (any segment of a continued set),
     // the leading attribute of every segment shows the FCW's attribute; the cursor may hide.
     let cursorHidden = false;

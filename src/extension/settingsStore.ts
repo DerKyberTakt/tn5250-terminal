@@ -25,6 +25,8 @@ const DEFAULT_KEYS: Record<keyof TerminalSettings, string | undefined> = {
   screenSize: 'connection.defaultScreenSize',
   codePage: 'connection.defaultCodePage',
   keyboardType: 'connection.keyboardType',
+  dbcs: 'connection.dbcs',
+  dbcsCodePage: 'connection.dbcsCodePage',
   autoConnect: 'connection.autoConnect',
   autoReconnect: 'connection.autoReconnect',
   connectTimeoutSeconds: 'connection.connectTimeoutSeconds',

@@ -841,6 +841,29 @@
           "type": "string",
           "description": "TN5250: KBDTYPE sent to the host with the workstation name (3-letter IBM keyboard type such as USB, AGB, UKB). Empty = the type IBM lists for the host code page. Set it on the TN5250 Settings page."
         },
+        "tn5250.connection.dbcs": {
+          "scope": "application",
+          "default": false,
+          "type": "boolean",
+          "description": "TN5250: double-byte display (beta). Announces IBM-5555-C01 (24x80 only), sends the language and keyboard type, and draws double-byte characters (Japanese, Korean, Chinese) across two cells. Typing double-byte text is not in the beta yet. Not tested against a real system. Set it on the TN5250 Settings page."
+        },
+        "tn5250.connection.dbcsCodePage": {
+          "scope": "application",
+          "default": 930,
+          "type": "integer",
+          "enum": [
+            930,
+            939,
+            1399,
+            933,
+            1364,
+            935,
+            1388,
+            937,
+            1371
+          ],
+          "description": "TN5250: host code page of the double-byte language (beta): 930, 939, 1399 Japanese; 933, 1364 Korean; 935, 1388 Simplified Chinese; 937, 1371 Traditional Chinese. Used only when the double-byte display is on. Set it on the TN5250 Settings page."
+        },
         "tn5250.connection.autoConnect": {
           "scope": "application",
           "default": true,

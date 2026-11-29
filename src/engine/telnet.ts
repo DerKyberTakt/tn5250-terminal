@@ -1,3 +1,4 @@
+import type { DbcsEnvironment } from './dbcs';
 import { hostNls } from './nls';
 
 /**
@@ -37,6 +38,11 @@ export interface TelnetOptions {
   codePage?: number;
   /** KBDTYPE override (3 letters); empty = the one for the code page. */
   keyboardType?: string;
+  /**
+   * Double-byte beta: sends IBMIGCFEAT (the language), then the keyboard type, code page and
+   * character set of that keyboard's row in IBM's table, in place of the single-byte values.
+   */
+  dbcs?: DbcsEnvironment;
 }
 
 export interface TelnetCallbacks {
@@ -65,6 +71,8 @@ export class TelnetSession {
   /** Bytes of the open IAC SB at the start of `pending` that the scan for IAC SE has already passed. */
   private sbScanned = 0;
   private failed = false;
+  /** What this session said about itself: terminal type and NEW-ENVIRON variables, for a trace. */
+  readonly announced: string[] = [];
 
   constructor(
     private readonly options: TelnetOptions,
@@ -178,6 +186,7 @@ export class TelnetSession {
   private subnegotiate(sub: number[]): void {
     const opt = sub[0];
     if (opt === OPT_TERMINAL_TYPE && sub[1] === TT_SEND) {
+      this.announced.push(`TERMINAL-TYPE ${this.options.terminalType}`);
       this.reply(IAC, SB, OPT_TERMINAL_TYPE, TT_IS, ...ascii(this.options.terminalType), IAC, SE);
     } else if (opt === OPT_NEW_ENVIRON && sub[1] === NE_SEND) {
       this.reply(IAC, SB, OPT_NEW_ENVIRON, NE_IS, ...this.environmentReply(), IAC, SE);
@@ -189,7 +198,20 @@ export class TelnetSession {
   private environmentReply(): number[] {
     const out: number[] = [];
     const name = (this.options.deviceName ?? '').trim().toUpperCase();
-    if (name) out.push(NE_USERVAR, ...ascii('DEVNAME'), NE_VALUE, ...ascii(name));
+    const put = (variable: string, value: string): void => {
+      out.push(NE_USERVAR, ...ascii(variable), NE_VALUE, ...ascii(value));
+      this.announced.push(`NEW-ENVIRON ${variable}=${value}`);
+    };
+    if (name) put('DEVNAME', name);
+    const dbcs = this.options.dbcs;
+    if (dbcs) {
+      // UNCONFIRMED: that the host wants these numbers (the row of IBM's keyboard table).
+      put('IBMIGCFEAT', dbcs.feature);
+      put('KBDTYPE', dbcs.kbdType);
+      put('CODEPAGE', String(dbcs.codePage));
+      put('CHARSET', dbcs.charset);
+      return out;
+    }
     // KBDTYPE, CODEPAGE and CHARSET belong together (RFC 4777 section 4: the last two
     // only count beside a KBDTYPE) and go with or without a device name: the host gives
     // the virtual device it creates (QPADEVnnnn too) that keyboard type and character set,
@@ -197,9 +219,9 @@ export class TelnetSession {
     // the table does not know sends none of them and the host uses its system values.
     const nls = this.options.codePage ? hostNls(this.options.codePage, this.options.keyboardType) : undefined;
     if (nls) {
-      out.push(NE_USERVAR, ...ascii('KBDTYPE'), NE_VALUE, ...ascii(nls.kbdType));
-      out.push(NE_USERVAR, ...ascii('CODEPAGE'), NE_VALUE, ...ascii(String(this.options.codePage)));
-      out.push(NE_USERVAR, ...ascii('CHARSET'), NE_VALUE, ...ascii(nls.charset));
+      put('KBDTYPE', nls.kbdType);
+      put('CODEPAGE', String(this.options.codePage));
+      put('CHARSET', nls.charset);
     }
     return out;
   }
