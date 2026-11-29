@@ -16,7 +16,8 @@ import {
 import type { AgentSettings, AgentStatus, HostToSettings, OpenTabInfo, SettingsToHost } from '../shared/settingsProtocol';
 import { buildDemoScreen } from '../engine/demoScreen';
 import { Renderer } from '../webview/renderer';
-import { CODE_PAGES } from '../shared/codepages';
+import { codePageOptions, filterBy, keyboardOptions, type ListOption } from '../shared/listFilter';
+import { hostNls } from '../engine/nls';
 
 const vscode = acquireVsCodeApi();
 const app = document.getElementById('app') as HTMLDivElement;
@@ -192,6 +193,8 @@ type FieldSpec = { showIf?: Key; hideIf?: Key; showWhen?: [Key, string[]]; locke
   | { kind: 'range'; key: Key; label: string; min: number; max: number; step: number }
   | { kind: 'bool'; key: Key; label: string; note?: string }
   | { kind: 'select'; key: Key; label: string; options: Array<[string, string]> }
+  /** A list with a filter field above it: word-start matching on the number, country and language words. */
+  | { kind: 'filterList'; key: Key; label: string; list: 'codePage' | 'keyboardType' }
   | { kind: 'color'; key: Key; label: string }
   /** A text colour with the background behind it (field colours). */
   | { kind: 'colorPair'; key: Key; bgKey: Key; label: string }
@@ -226,7 +229,7 @@ const HELP: Partial<Record<Key, string>> = {
   tls: 'Telnet sends everything in clear text. Telnet over TLS encrypts the session; the host must have the TLS telnet server started (usually port 992).',
   deviceName: 'Workstation (device) name requested from the host; blank lets the host assign QPADEVnnnn. Templates: &COMPN = computer name, &USERN = user name, * = a letter A-Z that differs for each open tab, = = a digit 0-9 per open tab. Example: USER*= gives USERA0 for the first tab and USERB1 for the second. If a name is already in use the tab automatically tries the next one.',
   screenSize: '24x80 negotiates an IBM-3179-2 terminal; 27x132 negotiates an IBM-3477-FC, which also shows 80-column screens.',
-  codePage: 'The EBCDIC code page the host reads your keystrokes with. Set it to the host\'s CCSID: DSPSYSVAL QCCSID, or the CCSID of your user profile, the same value an ACS session for this host uses. When it does not match, characters such as ! @ # [ ] { } | \\ ^ ~ arrive as other characters, so a password containing them fails with CPF1120 even though it is right, and each attempt counts toward QMAXSIGN. 037 United States, 273 Germany/Austria, 500 International, 1140-1149 the same with the euro sign.',
+  codePage: 'The EBCDIC code page the host reads your keystrokes with. Set it to the host\'s CCSID: DSPSYSVAL QCCSID, or the CCSID of your user profile, the same value an ACS session for this host uses. When it does not match, characters such as ! @ # [ ] { } | \\ ^ ~ arrive as other characters, so a password containing them fails with CPF1120 even though it is right, and each attempt counts toward QMAXSIGN. 037 United States, 273 Germany/Austria, 500 International, 1140-1149 the same with the euro sign. Type in the filter field to find a page by its number, country or language.',
   autoConnect: 'Connect as soon as the tab opens. Off: the tab opens disconnected and you use TN5250: Reconnect.',
   autoReconnect: 'When the host closes the connection, reconnect automatically with increasing delays (2 s, 5 s, 10 s, 20 s, 30 s).',
   demoMode: 'Marks the session as a demo or test system: tilted label across the screen, coloured frame, label in the tab title and status line. Duplicate a connection and turn this on for the copy.',
@@ -337,13 +340,12 @@ const HELP: Partial<Record<Key, string>> = {
     'Off by default: only a scroll bar the host defines (SFLEND(*SCRBAR)) is drawn. On: the emulator also draws a scroll bar beside every list that shows More..., Bottom or + at its end, even when the display file asks for none. The thumb follows the pages the host has shown and can be dragged. A scroll bar the host defines itself is always shown and can also be dragged.',
   pcCommands:
     'Host programs can ask the PC to run a command (STRPCCMD, PC Organizer), usually START with a web address. Open links: http(s) links open in the browser at once, anything else asks first. Always ask: every command asks. Run everything: nothing asks, so the host (or anyone who controls it) can run any command on this PC. Off: the host shows its "PCO.EXE is not active" screen instead.',
-  keyboardType: 'The KBDTYPE the host is told with the workstation name (CRTDEVDSP keyboard type, 3 letters: USB US, AGB German, UKB UK, FAB French ...). Blank sends the type IBM lists for the host code page; set it when your country shares a code page with others (500, 277, 278, 284, 297).',
+  keyboardType: 'The KBDTYPE the host is told with the workstation name (CRTDEVDSP keyboard type, 3 letters: USB US, AGB German, UKB UK, FAB French ...). Automatic (the first entry, shown with its value) sends the type IBM lists for the host code page; pick another from IBM's list by country when your country shares a code page with others (500, 277, 278, 284, 297).',
   tlsCaFile: 'A PEM file with the certificate authority that signed the host certificate, for example the local CA of the IBM i Digital Certificate Manager. Checked together with the system root certificates.',
   tlsPinnedCertificate: 'The one host certificate this session accepts, by SHA-256 fingerprint. Filled in by "Trust this certificate" after a refused certificate; it then replaces the chain check for this session. Clear it to go back to the normal check, for example after the host got a new certificate.',
 };
 
 const YESNO = (key: Key, label: string, note?: string): FieldSpec => ({ kind: 'bool', key, label, note });
-const CODEPAGES: Array<[string, string]> = CODE_PAGES.map((c) => [String(c.ccsid), c.label]);
 
 const whenEnhanced = (v: TerminalSettings): string | undefined => (v.uiMode === 'enhanced' ? 'Not used in the Enhanced screen style.' : undefined);
 const whenClassic = (v: TerminalSettings): string | undefined => (v.uiMode === 'classic' ? 'Not used in the Classic screen style.' : undefined);
@@ -360,8 +362,8 @@ const PAGES: Array<{ id: string; title: string; group: string; fields: FieldSpec
       { kind: 'select', key: 'tls', label: 'Protocol', options: [['false', 'Telnet'], ['true', 'Telnet over TLS (telnet-ssl, usually port 992)']] },
       { kind: 'text', key: 'deviceName', label: 'Workstation ID', placeholder: 'blank = assigned by the host' },
       { kind: 'select', key: 'screenSize', label: 'Screen Size', options: [['24x80', '24x80 (IBM-3179-2)'], ['27x132', '27x132 (IBM-3477-FC)']] },
-      { kind: 'select', key: 'codePage', label: 'Host Code Page', options: CODEPAGES },
-      { kind: 'text', key: 'keyboardType', label: 'Keyboard type', placeholder: 'blank = from the code page (USB, AGB, UKB ...)' },
+      { kind: 'filterList', key: 'codePage', label: 'Host Code Page', list: 'codePage' },
+      { kind: 'filterList', key: 'keyboardType', label: 'Keyboard type', list: 'keyboardType' },
       YESNO('autoConnect', 'Auto-Connect'),
       YESNO('autoReconnect', 'Auto-Reconnect'),
       { kind: 'heading', label: 'Demo / test system' },
@@ -640,7 +642,7 @@ function setValue(key: Key, raw: string | boolean | number): void {
     values.port = 23;
     toast('Port set to 23 (telnet).');
   }
-  if (typeof current === 'boolean' || key === 'watermarkType' || key === 'watermarkPosition' || key === 'uiMode' || key === 'blinkText') render();
+  if (typeof current === 'boolean' || key === 'codePage' || key === 'watermarkType' || key === 'watermarkPosition' || key === 'uiMode' || key === 'blinkText') render();
   else {
     renderButtons();
     updatePreview();
@@ -911,6 +913,61 @@ function renderField(f: FieldSpec): HTMLElement | undefined {
   return row;
 }
 
+/** What the filter fields above the lists hold, kept across a redraw of the page. */
+const listFilters: Record<string, string> = {};
+
+/** The keyboard type the host is told when the setting is automatic: derived from the code page. */
+function automaticKeyboardType(): string {
+  return hostNls(values.codePage)?.kbdType ?? 'none (the host uses its own)';
+}
+
+/** A filter field above a list: the code page, or the keyboard type with "Automatic: USB" first. */
+function filterList(which: 'codePage' | 'keyboardType', key: Key): HTMLElement {
+  const wrap = el('div', 'filterlist');
+  const input = el('input');
+  input.type = 'text';
+  input.placeholder = which === 'codePage' ? 'Filter: a number, a country or a language (German, 1112, Japanese ...)' : 'Filter: a type, a country or a language (UKB, French, 285 ...)';
+  input.value = listFilters[which] ?? '';
+  input.setAttribute('aria-label', 'Filter the list');
+  const list = el('select');
+  list.size = which === 'codePage' ? 7 : 6;
+  const all: ListOption[] = which === 'codePage' ? codePageOptions() : keyboardOptions();
+  const fill = (): void => {
+    list.textContent = '';
+    const shown = filterBy(all, (o) => o.words, input.value);
+    const current = String(values[key] ?? '');
+    let marked = false;
+    const add = (value: string, label: string): void => {
+      const o = el('option', undefined, label);
+      o.value = value;
+      if (!marked && current === value) {
+        o.selected = true;
+        marked = true;
+      }
+      list.append(o);
+    };
+    if (which === 'keyboardType') add('', `Automatic: ${automaticKeyboardType()}`);
+    for (const o of shown) add(o.value, o.label);
+    if (!shown.length) {
+      const none = el('option', undefined, 'Nothing matches');
+      none.disabled = true;
+      list.append(none);
+    }
+    const hit = list.querySelector('option:checked') as HTMLOptionElement | null;
+    hit?.scrollIntoView?.({ block: 'nearest' });
+  };
+  input.oninput = () => {
+    listFilters[which] = input.value;
+    fill();
+  };
+  list.onchange = () => {
+    if (list.selectedOptions[0] && !list.selectedOptions[0].disabled) setValue(key, list.value);
+  };
+  fill();
+  wrap.append(input, list);
+  return wrap;
+}
+
 function renderFieldInner(f: FieldSpec): HTMLElement | undefined {
   if (f.showIf && !values[f.showIf]) return undefined;
   if (f.showWhen && !f.showWhen[1].includes(String(values[f.showWhen[0]]))) return undefined;
@@ -1059,6 +1116,10 @@ function renderFieldInner(f: FieldSpec): HTMLElement | undefined {
     }
     s.onchange = () => setValue(key, s.value);
     row.append(s);
+    return row;
+  }
+  if (f.kind === 'filterList') {
+    row.append(filterList(f.list, key));
     return row;
   }
   if (f.kind === 'color') {

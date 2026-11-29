@@ -895,3 +895,14 @@ button.iconbtn {
     transform: none;
   }
 }
+
+.filterlist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.filterlist select {
+  height: auto;
+}
