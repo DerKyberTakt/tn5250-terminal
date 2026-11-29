@@ -123,10 +123,11 @@ describe('the pages that were there before the tier 1 batch against the same .uc
 
 describe('hostNls entries of the tier 1 pages', () => {
   it('only pages IBM lists a keyboard type for have an entry', () => {
-    // 838 and 1160 Thai (THB), 290 and 1027 Japanese (JKB, JPB), 833 Korean (KOB),
+    // 838 and 1160 Thai (THB), 290 and 1027 Japanese (KAB, JPB), 833 Korean (KOB),
     // 836 Simplified Chinese (RCB); the rest are not in IBM's national language keyboard table.
     expect(hostNls(838)?.kbdType).toBe('THB');
-    expect(hostNls(290)?.kbdType).toBe('JKB');
+    expect(hostNls(290)?.kbdType).toBe('KAB');
+    expect(hostNls(290)?.charset).toBe('332');
     expect(hostNls(1027)?.kbdType).toBe('JPB');
     expect(hostNls(833)?.kbdType).toBe('KOB');
     expect(hostNls(836)?.kbdType).toBe('RCB');

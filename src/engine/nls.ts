@@ -13,7 +13,7 @@
  * GCSGID 1375) keeps the Czech keyboard of 870 the same way 1148 keeps INB.
  *
  * The tier 1 pages 290, 833, 836 and 1027 (Japanese, Korean, Simplified Chinese halves) have
- * the rows IBM's table gives them (JKB, KOB, RCB, JPB). 1112, 1122, 1123, 1130, 1132,
+ * the rows IBM's table gives them (KAB, KOB, RCB, JPB; JKB is the double-byte keyboard). 1112, 1122, 1123, 1130, 1132,
  * 1154-1158, 1160, 1164 and 28709 are in no row of that table, so they get no entry and the
  * host uses its system values, as for any page not listed.
  */
@@ -25,7 +25,7 @@ export interface HostNls {
 const NLS: Record<number, HostNls> = {
   37: { charset: '697', kbdType: 'USB' },
   273: { charset: '697', kbdType: 'AGB' },
-  290: { charset: '1172', kbdType: 'JKB' },
+  290: { charset: '332', kbdType: 'KAB' },
   277: { charset: '697', kbdType: 'DMB' },
   278: { charset: '697', kbdType: 'FNB' },
   280: { charset: '697', kbdType: 'ITB' },
