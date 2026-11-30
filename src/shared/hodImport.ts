@@ -47,15 +47,18 @@ const HOTSPOTS: Record<string, 'hotspotsPF' | 'hotspotsFP' | 'hotspotsF' | 'hots
 
 type FieldColor = 'colorGreen' | 'colorWhite' | 'colorRed' | 'colorTurquoise' | 'colorYellow' | 'colorPink' | 'colorBlue';
 
-/** [ColorRemap] keys of the seven 5250 field colors, as ACS names them (lower-cased). */
-const FIELD_COLORS: Record<string, [FieldColor, string]> = {
-  fgn: ['colorGreen', 'green'],
-  fwt: ['colorWhite', 'white'],
-  frd: ['colorRed', 'red'],
-  ftq: ['colorTurquoise', 'turquoise'],
-  fyw: ['colorYellow', 'yellow'],
-  fpk: ['colorPink', 'pink'],
-  fbl: ['colorBlue', 'blue'],
+/**
+ * [ColorRemap] keys of the seven 5250 field colors, as ACS names them (lower-cased), with
+ * the emulator settings for the text and for the background behind it.
+ */
+const FIELD_COLORS: Record<string, [FieldColor, `${FieldColor}Bg`]> = {
+  fgn: ['colorGreen', 'colorGreenBg'],
+  fwt: ['colorWhite', 'colorWhiteBg'],
+  frd: ['colorRed', 'colorRedBg'],
+  ftq: ['colorTurquoise', 'colorTurquoiseBg'],
+  fyw: ['colorYellow', 'colorYellowBg'],
+  fpk: ['colorPink', 'colorPinkBg'],
+  fbl: ['colorBlue', 'colorBlueBg'],
 };
 
 type ScreenColor =
@@ -334,23 +337,15 @@ export function importHod(text: string, fileName: string): HodImport {
     notes.push(`active field shown without its ${active.text} text`);
   }
 
-  // The emulator has one color per field color and no block behind it. When ACS draws a
-  // field color as dark text on a colored block (a production system in amber, say), the
-  // block color becomes the text color, so the remapped look still stands out. A block in
-  // the screen background color is no block at all.
+  // Field colors: the text half is the field color, the background half the block ACS draws
+  // behind it (dark text on amber for a production system, say). A block in black or in the
+  // screen background color is no block at all, so that background stays blank.
   const screen = session.colorBackground ?? '#000000';
-  for (const [key, [setting, label]] of Object.entries(FIELD_COLORS)) {
+  for (const [key, [setting, background]] of Object.entries(FIELD_COLORS)) {
     const pair = hodColorPair(remap?.get(key) ?? '');
     if (!pair) continue;
-    if (pair.background === '#000000' || pair.background === screen) {
-      session[setting] = pair.text;
-    } else if (pair.text === '#000000') {
-      session[setting] = pair.background;
-      notes.push(`${label} shown as ${pair.background} text (ACS: black on ${pair.background})`);
-    } else {
-      session[setting] = pair.text;
-      notes.push(`${label} shown without its ${pair.background} block`);
-    }
+    session[setting] = pair.text;
+    if (pair.background !== '#000000' && pair.background !== screen) session[background] = pair.background;
   }
 
   if (get('hostbackup1') || get('hostbackup2')) notes.push('backup hosts left out');

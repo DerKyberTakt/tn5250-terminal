@@ -204,23 +204,23 @@ describe('importHod', () => {
     const r = importHod(hod(['sessionType=2', 'host=h'], remap), 'Colors.hod');
     if (!r.ok) throw new Error(r.reason);
     expect(r.session).toMatchObject({ colorWhite: '#ffffff', colorBlue: '#0000ff' });
-    for (const key of ['colorRed', 'colorPink', 'colorBackground', 'colorActiveField']) expect(r.session).not.toHaveProperty(key);
+    for (const key of ['colorRed', 'colorPink', 'colorBackground', 'colorActiveField', 'colorWhiteBg', 'colorBlueBg']) expect(r.session).not.toHaveProperty(key);
     expect(r.notes).toEqual([]);
   });
 
-  it('shows black text on a colored block as text in the block color, with a note', () => {
+  it('carries black text on a colored block as black text on that background', () => {
     const r = importHod(hod(['sessionType=2', 'host=h'], ['[ColorRemap]', 'fGN=57589120528023552']), 'Prod.hod');
     if (!r.ok) throw new Error(r.reason);
-    expect(r.session.colorGreen).toBe('#cc9900');
-    expect(r.notes).toEqual(['green shown as #cc9900 text (ACS: black on #cc9900)']);
+    expect(r.session).toMatchObject({ colorGreen: '#000000', colorGreenBg: '#cc9900' });
+    expect(r.notes).toEqual([]);
   });
 
-  it('keeps the text color of colored text on a colored block, with a note', () => {
+  it('carries colored text on a colored block with that background', () => {
     // 0x000000FF_00FFFFFF: white text on a blue block.
     const r = importHod(hod(['sessionType=2', 'host=h'], ['[ColorRemap]', 'fWT=1095233437695']), 'Blue.hod');
     if (!r.ok) throw new Error(r.reason);
-    expect(r.session.colorWhite).toBe('#ffffff');
-    expect(r.notes).toEqual(['white shown without its #0000ff block']);
+    expect(r.session).toMatchObject({ colorWhite: '#ffffff', colorWhiteBg: '#0000ff' });
+    expect(r.notes).toEqual([]);
   });
 
   it('carries the screen background, status line, crosshair ruler and column separator colors', () => {
@@ -267,6 +267,7 @@ describe('importHod', () => {
     const r = importHod(hod(['sessionType=2', 'host=h'], ['[ColorRemap]', 'sBG=20587255718477824', 'fWT=20587255735255039']), 'Brown.hod');
     if (!r.ok) throw new Error(r.reason);
     expect(r.session).toMatchObject({ colorBackground: '#492400', colorWhite: '#ffffff' });
+    expect(r.session).not.toHaveProperty('colorWhiteBg');
     expect(r.notes).toEqual([]);
   });
 
