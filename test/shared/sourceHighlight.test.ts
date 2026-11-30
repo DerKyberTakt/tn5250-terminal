@@ -378,3 +378,22 @@ describe('detectLanguage: file name is a hint, content decides', () => {
     expect(cells[4 * 80 + 8]).toBe(Tok.Keyword); // CREATE
   });
 });
+
+describe('detectLanguage: patterns that real members need', () => {
+  it('fixed-form RPG with a change marker such as 01< in columns 1-5', () => {
+    const lines = ['01<  C                   EVAL      x = 1', '01<  C                   MOVE      a             b', '01<  C                   ADD       1             n', '     C*'];
+    expect(detectLanguage('MYSRC', undefined, lines, 1)).toBe('rpg');
+  });
+  it('free-form RPG statements without a declaration in view', () => {
+    const lines = ['        if a <> *blank and b <> c;', '          done = *on;', '          leave;', '        endif;', '        x = %trim(%char(n));', '        exsr work;'];
+    expect(detectLanguage('MYSRC', undefined, lines, 1)).toBe('rpg');
+  });
+  it('DDS lines that carry only positions, constants or keywords', () => {
+    const lines = ["     A                                  2  5'Title text'", "     A                                  3  5'Another'", "     A                                  4  5'More text'", "     A                                      DSPATR(HI)", "     A                                  6  5'Last one'"];
+    expect(detectLanguage('MYSRC', undefined, lines, 1)).toBe('dds');
+  });
+  it('SQL and C statements are not mistaken for the new free-form RPG patterns', () => {
+    expect(detectLanguage('MYSRC', undefined, ['delete from t where a <> 1;', 'update t set a = 1;', 'delete from u;'], 1)).toBeUndefined();
+    expect(detectLanguage('MYSRC', undefined, ['int f(int a) {', '  if (a != 0) { return 1; }', '  return 0;', '}'], 1)).toBeUndefined();
+  });
+});

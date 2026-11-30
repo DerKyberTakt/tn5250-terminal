@@ -734,9 +734,15 @@ function scoreContent(rawLines: string[], firstColumn: number): Scores {
       continue;
     }
 
+    // Free-form statements without a declaration (column-limited or fully free): RPG-only words and operators.
+    if (/^(endif|enddo|endfor|endsl|endmon|leave|iter|leavesr)\s*;/i.test(u) || /^(select|other|monitor)\s*;/i.test(u)) s.rpg += 2;
+    else if (/=\s*\*(on|off|blank|blanks|zero|zeros|loval|hival|nulls|date|entry)\s*;/i.test(u) || /^[^']*<>[^']*;\s*$/.test(u)) s.rpg += 2;
+    else if (/%(trim|trimr|triml|char|dec|int|eof|found|equal|len|size|subst|scan|lookup|date|editc|elem|addr|parms|error|status|abs|rem|div)\s*\(/i.test(u) && /;\s*$/.test(u)) s.rpg += 2;
+    else if (/^(exsr|callp|eval|evalr|chain|read|reade|readp|setll|setgt|write|update|delete|clear|reset|dsply|exfmt|unlock)(\([a-z]*\))?\s+\S.*;\s*$/i.test(u) && !/^(delete\s+from|update\s+\S+\s+set)b/i.test(u)) s.rpg += 2;
+
     // Fixed-form RPG and DDS: a spec letter in column 6 with the layout of that spec.
     const spec = (t[5] ?? '').toUpperCase();
-    if (/^[\w ]{0,5}$/.test(t.slice(0, 5)) && /^[HFDCPA]$/.test(spec)) {
+    if (/^[HFDCPA]$/.test(spec)) {
       if (spec === 'H') {
         if (/^.{5}H\s+\S+\(/i.test(t)) s.rpg += 3;
       } else if (spec === 'F') {
@@ -757,6 +763,8 @@ function scoreContent(rawLines: string[], firstColumn: number): Scores {
         else if (nameOk && /^\s*\d{1,5}$/.test(t.slice(29, 34)) && /^[ A-Z]?$/i.test(t[34] ?? '')) s.dds += 2;
         else if (/^.{5}A.{37,}\b(TEXT|COLHDG|DSPATR|EDTCDE|REFFLD|UNIQUE|PFILE|DSPSIZ|ERRMSG|CHECK|VALUES|ALIAS|SFL\w*|CA\d\d|CF\d\d)\b/i.test(t)) s.dds += 2;
         else if (t[6] === '*') s.dds += 0.5;
+        else if (!t.slice(6, 38).trim() && /^\s*\+?\d{0,3}\s*$/.test(t.slice(38, 44)) && /^\s*(\+?\d+\s*)?('|[A-Z][A-Z0-9]*\()/i.test(t.slice(38))) s.dds += 1;
+        else if (!t.slice(6, 44).trim() && /^\s*('[^']*'|[A-Z][A-Z0-9]*\()/i.test(t.slice(44))) s.dds += 1;
       }
     }
 
