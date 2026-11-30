@@ -2,7 +2,7 @@ import { KEYBOARD_TYPES } from '../engine/nls';
 import { CODE_PAGES } from './codepages';
 
 /**
- * The filter field above the host code page and keyboard type lists: every word typed must
+ * What typing into the host code page and keyboard type drop-downs matches: every word typed must
  * be the start of a word of the entry (its label, its country and language words, its number).
  * No typo tolerance: the lists are short and a wrong guess hides entries a person is looking for.
  */
@@ -35,13 +35,22 @@ export interface ListOption {
   words: string[];
 }
 
-/** The host code pages as list options (value = the CCSID). */
+/** The host code pages as list options (value = the CCSID), sorted by name: "Germany / Austria (273)", "United States (037)". */
 export function codePageOptions(): ListOption[] {
-  return CODE_PAGES.map((c) => ({
-    value: String(c.ccsid),
-    label: c.label,
-    words: [...wordsOf(c.label), ...c.words.flatMap(wordsOf)],
-  }));
+  const named = CODE_PAGES.map((c) => {
+    const name = c.label.replace(/^\d+\s+/, '');
+    return {
+      name,
+      ccsid: c.ccsid,
+      option: {
+        value: String(c.ccsid),
+        label: `${name} (${String(c.ccsid).padStart(3, '0')})`,
+        words: [...wordsOf(c.label), ...c.words.flatMap(wordsOf)],
+      },
+    };
+  });
+  named.sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || a.ccsid - b.ccsid);
+  return named.map((n) => n.option);
 }
 
 /** IBM's keyboard types by country (value = the 3-letter type). The same type can stand on more than one row. */

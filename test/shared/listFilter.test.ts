@@ -26,7 +26,7 @@ describe('host code page list', () => {
     expect(find('37')).toEqual(['37']);
     expect(find('037')).toEqual(['37']);
     expect(find('1112')).toEqual(['1112']);
-    expect(find('114')).toEqual(['1140', '1141', '1142', '1143', '1144', '1145', '1146', '1147', '1148', '1149']);
+    expect(find('114').sort()).toEqual(['1140', '1141', '1142', '1143', '1144', '1145', '1146', '1147', '1148', '1149']);
   });
 
   it('finds the language aliases', () => {
@@ -48,6 +48,24 @@ describe('host code page list', () => {
   it('lists every page when the field is empty, each value once', () => {
     expect(find('').length).toBe(pages.length);
     expect(new Set(pages.map((p) => p.value)).size).toBe(pages.length);
+  });
+});
+
+describe('host code page order and labels', () => {
+  it('is alphabetical by name with the number after it', () => {
+    const labels = pages.map((p) => p.label);
+    expect(labels).toContain('Germany / Austria (273)');
+    expect(labels).toContain('United States (037)');
+    expect(labels).toContain('Thai (838)');
+    const names = labels.map((l) => l.replace(/ \(\d+\)$/, ''));
+    const sorted = [...names].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
+    expect(names).toEqual(sorted);
+    expect(labels.indexOf('Germany / Austria (273)')).toBeLessThan(labels.indexOf('United States (037)'));
+  });
+
+  it('still finds a page typed as a number', () => {
+    expect(find('273')).toEqual(['273']);
+    expect(pages.find((p) => p.value === '273')?.label).toBe('Germany / Austria (273)');
   });
 });
 

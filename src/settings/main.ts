@@ -16,7 +16,8 @@ import {
 import type { AgentSettings, AgentStatus, HostToSettings, OpenTabInfo, SettingsToHost } from '../shared/settingsProtocol';
 import { buildDemoScreen } from '../engine/demoScreen';
 import { Renderer } from '../webview/renderer';
-import { codePageOptions, filterBy, keyboardOptions, type ListOption } from '../shared/listFilter';
+import { ComboModel } from '../shared/comboModel';
+import { codePageOptions, keyboardOptions, type ListOption } from '../shared/listFilter';
 import { hostNls } from '../engine/nls';
 import { DBCS_LANGUAGES } from '../engine/dbcs';
 
@@ -194,7 +195,7 @@ type FieldSpec = { showIf?: Key; hideIf?: Key; showWhen?: [Key, string[]]; locke
   | { kind: 'range'; key: Key; label: string; min: number; max: number; step: number }
   | { kind: 'bool'; key: Key; label: string; note?: string }
   | { kind: 'select'; key: Key; label: string; options: Array<[string, string]> }
-  /** A list with a filter field above it: word-start matching on the number, country and language words. */
+  /** A drop-down you can type into (a combobox): word-start matching on the number, country and language words. */
   | { kind: 'filterList'; key: Key; label: string; list: 'codePage' | 'keyboardType' }
   | { kind: 'color'; key: Key; label: string }
   /** A text colour with the background behind it (field colours). */
@@ -230,7 +231,7 @@ const HELP: Partial<Record<Key, string>> = {
   tls: 'Telnet sends everything in clear text. Telnet over TLS encrypts the session; the host must have the TLS telnet server started (usually port 992).',
   deviceName: 'Workstation (device) name requested from the host; blank lets the host assign QPADEVnnnn. Templates: &COMPN = computer name, &USERN = user name, * = a letter A-Z that differs for each open tab, = = a digit 0-9 per open tab. Example: USER*= gives USERA0 for the first tab and USERB1 for the second. If a name is already in use the tab automatically tries the next one.',
   screenSize: '24x80 negotiates an IBM-3179-2 terminal; 27x132 negotiates an IBM-3477-FC, which also shows 80-column screens.',
-  codePage: 'The EBCDIC code page the host reads your keystrokes with. Set it to the host\'s CCSID: DSPSYSVAL QCCSID, or the CCSID of your user profile, the same value an ACS session for this host uses. When it does not match, characters such as ! @ # [ ] { } | \\ ^ ~ arrive as other characters, so a password containing them fails with CPF1120 even though it is right, and each attempt counts toward QMAXSIGN. 037 United States, 273 Germany/Austria, 500 International, 1140-1149 the same with the euro sign. Type in the filter field to find a page by its number, country or language.',
+  codePage: 'The EBCDIC code page the host reads your keystrokes with. Set it to the host\'s CCSID: DSPSYSVAL QCCSID, or the CCSID of your user profile, the same value an ACS session for this host uses. When it does not match, characters such as ! @ # [ ] { } | \\ ^ ~ arrive as other characters, so a password containing them fails with CPF1120 even though it is right, and each attempt counts toward QMAXSIGN. 037 United States, 273 Germany/Austria, 500 International, 1140-1149 the same with the euro sign. Open the list and type to find a page by its country, its language or its number.',
   autoConnect: 'Connect as soon as the tab opens. Off: the tab opens disconnected and you use TN5250: Reconnect.',
   autoReconnect: 'When the host closes the connection, reconnect automatically with increasing delays (2 s, 5 s, 10 s, 20 s, 30 s).',
   demoMode: 'Marks the session as a demo or test system: tilted label across the screen, coloured frame, label in the tab title and status line. Duplicate a connection and turn this on for the copy.',
@@ -919,57 +920,143 @@ function renderField(f: FieldSpec): HTMLElement | undefined {
   return row;
 }
 
-/** What the filter fields above the lists hold, kept across a redraw of the page. */
-const listFilters: Record<string, string> = {};
-
 /** The keyboard type the host is told when the setting is automatic: derived from the code page. */
 function automaticKeyboardType(): string {
   return hostNls(values.codePage)?.kbdType ?? 'none (the host uses its own)';
 }
 
-/** A filter field above a list: the code page, or the keyboard type with "Automatic: USB" first. */
+let comboCount = 0;
+/** Set while the page puts the focus back into a drop-down it just redrew: that focus must not open the list. */
+let comboQuiet = false;
+
+/**
+ * The host code page and the keyboard type: a drop-down with typing that narrows it (a combobox).
+ * Closed it is one line with the current choice; click or focus opens the list below it, typing
+ * filters, Up/Down/Home/End move, Enter or a click chooses, Esc, Tab or a click elsewhere closes
+ * and goes back to the current choice. The logic is in shared/comboModel.ts.
+ */
 function filterList(which: 'codePage' | 'keyboardType', key: Key): HTMLElement {
-  const wrap = el('div', 'filterlist');
-  const input = el('input');
+  const id = `combo${++comboCount}`;
+  const wrap = el('div', 'combo');
+  const input = el('input', 'combo-input');
   input.type = 'text';
-  input.placeholder = which === 'codePage' ? 'Filter: a number, a country or a language (German, 1112, Japanese ...)' : 'Filter: a type, a country or a language (UKB, French, 285 ...)';
-  input.value = listFilters[which] ?? '';
-  input.setAttribute('aria-label', 'Filter the list');
-  const list = el('select');
-  list.size = which === 'codePage' ? 7 : 6;
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  input.dataset.comboKey = key;
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-expanded', 'false');
+  input.setAttribute('aria-controls', `${id}-list`);
+  input.setAttribute('aria-label', which === 'codePage' ? 'Host code page: type to narrow the list' : 'Keyboard type: type to narrow the list');
+  const list = el('ul', 'combo-list');
+  list.id = `${id}-list`;
+  list.setAttribute('role', 'listbox');
+  list.hidden = true;
+  // A press on the list's scroll bar must not take the focus from the box (that would close the list).
+  list.onmousedown = (e) => e.preventDefault();
   const all: ListOption[] = which === 'codePage' ? codePageOptions() : keyboardOptions();
-  const fill = (): void => {
-    list.textContent = '';
-    const shown = filterBy(all, (o) => o.words, input.value);
-    const current = String(values[key] ?? '');
-    let marked = false;
-    const add = (value: string, label: string): void => {
-      const o = el('option', undefined, label);
-      o.value = value;
-      if (!marked && current === value) {
-        o.selected = true;
-        marked = true;
-      }
-      list.append(o);
-    };
-    if (which === 'keyboardType') add('', `Automatic: ${automaticKeyboardType()}`);
-    for (const o of shown) add(o.value, o.label);
-    if (!shown.length) {
-      const none = el('option', undefined, 'Nothing matches');
-      none.disabled = true;
-      list.append(none);
+  const pinned = (): ListOption | undefined => (which === 'keyboardType' ? { value: '', label: `Automatic: ${automaticKeyboardType()}`, words: [] } : undefined);
+  const model = new ComboModel(all, String(values[key] ?? ''), pinned());
+
+  const render = (): void => {
+    input.setAttribute('aria-expanded', String(model.isOpen));
+    list.hidden = !model.isOpen;
+    if (!model.isOpen) {
+      input.removeAttribute('aria-activedescendant');
+      list.textContent = '';
+      return;
     }
-    const hit = list.querySelector('option:checked') as HTMLOptionElement | null;
-    hit?.scrollIntoView?.({ block: 'nearest' });
+    list.textContent = '';
+    const shown = model.shown();
+    shown.forEach((o, i) => {
+      const li = el('li', 'combo-option', o.label);
+      li.id = `${id}-o${i}`;
+      li.setAttribute('role', 'option');
+      const isCurrent = o.value === model.current;
+      li.setAttribute('aria-selected', String(isCurrent));
+      if (isCurrent) li.classList.add('current');
+      if (i === model.active) li.classList.add('active');
+      // mousedown would move the focus out of the box and close the list before the click lands.
+      li.onmousedown = (e) => e.preventDefault();
+      li.onclick = () => commit(i);
+      list.append(li);
+    });
+    if (!shown.length) list.append(el('li', 'combo-none', 'Nothing matches'));
+    const act = list.querySelector('.active') as HTMLElement | null;
+    if (act) {
+      input.setAttribute('aria-activedescendant', act.id);
+      act.scrollIntoView?.({ block: 'nearest' });
+    } else input.removeAttribute('aria-activedescendant');
+  };
+  const closeBox = (): void => {
+    model.close();
+    input.value = model.currentLabel();
+    render();
+  };
+  const commit = (index?: number): void => {
+    const o = model.choose(index);
+    if (o) {
+      setValue(key, o.value);
+      // A change of code page redraws the whole page: the keyboard goes back to the new box.
+      const again = document.querySelector<HTMLInputElement>(`input.combo-input[data-combo-key="${key}"]`);
+      if (again && again !== input) {
+        comboQuiet = true;
+        again.focus();
+        comboQuiet = false;
+      }
+    }
+    input.value = model.currentLabel();
+    render();
+  };
+
+  input.value = model.currentLabel();
+  input.onfocus = () => {
+    if (!model.isOpen && !comboQuiet) {
+      model.open();
+      input.select();
+      render();
+    }
+  };
+  input.onclick = () => {
+    if (!model.isOpen) {
+      model.open();
+      input.select();
+      render();
+    }
   };
   input.oninput = () => {
-    listFilters[which] = input.value;
-    fill();
+    model.type(input.value);
+    render();
   };
-  list.onchange = () => {
-    if (list.selectedOptions[0] && !list.selectedOptions[0].disabled) setValue(key, list.value);
+  input.onblur = () => closeBox();
+  input.onkeydown = (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const wasOpen = model.isOpen;
+      model.move(e.key === 'ArrowDown' ? 1 : -1);
+      if (!wasOpen) input.select();
+      render();
+    } else if (e.key === 'Home' || e.key === 'End') {
+      if (model.isOpen) {
+        e.preventDefault();
+        model.edge(e.key === 'End');
+        render();
+      }
+    } else if (e.key === 'Enter') {
+      if (model.isOpen) {
+        e.preventDefault();
+        commit();
+      }
+    } else if (e.key === 'Escape') {
+      if (model.isOpen) {
+        // The page's own Esc handling (leave the page) must not also fire.
+        e.preventDefault();
+        e.stopPropagation();
+        closeBox();
+      }
+    }
   };
-  fill();
+  // The code page changes the "Automatic: ..." entry of the keyboard type list: the page redraws then.
   wrap.append(input, list);
   return wrap;
 }
