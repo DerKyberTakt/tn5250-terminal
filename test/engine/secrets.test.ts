@@ -89,3 +89,27 @@ describe('Write Structured Field with several structured fields', () => {
     expect(session.screen.rowText(1, cp).trim()).toBe('hello'); // not cleared
   });
 });
+
+describe('screen reads and the trace', () => {
+  // The password sits on screen in the engine's buffer; Read Screen, Read Screen Extended and Save Screen send it to the host.
+  for (const [name, command] of [
+    ['Read Screen', '0462'],
+    ['Read Screen Extended', '0464'],
+    ['Save Screen', '0402'],
+  ] as const) {
+    it(`${name}: the trace copy has the password blanked and the user ID kept`, () => {
+      const { session, sent } = setup();
+      session.feed(frame('04110008' + SBA(6, 10) + '1d4000200010' + SBA(7, 10) + '1d4000270010' + '0452' + '0000'));
+      session.type('alex');
+      session.press('tab');
+      session.type('s3cret');
+      sent.length = 0;
+      session.feed(frame(command));
+      const out = sent[sent.length - 1]!;
+      expect(out.wire).toContain(e('s3cret'));
+      expect(out.trace).not.toContain(e('s3cret'));
+      expect(out.trace).toContain(e('alex'));
+      expect(out.trace.length).toBe(out.wire.length);
+    });
+  }
+});

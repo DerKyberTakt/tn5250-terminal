@@ -209,6 +209,8 @@ export class DataStreamProcessor {
         case CMD_READ_SCREEN:
         case CMD_READ_SCREEN_TO_PRINT:
           // Without an answer the host keeps the keyboard locked (X SYSTEM) after the Print key.
+          // The image holds what was typed into non-display fields: the trace copy blanks it.
+          this.secretRanges = this.nondisplayRanges();
           out.push({ opcode: OP_NOOP, data: this.screen.buffer.slice() });
           break;
         case CMD_READ_SCREEN_EXT:
@@ -943,13 +945,37 @@ export class DataStreamProcessor {
     this.state.inputInhibited = 'error';
   }
 
+  /** Cell ranges [start, end) of the non-display fields of the screen (what a trace must not keep). */
+  private nondisplayRanges(): Array<[number, number]> {
+    const s = this.screen;
+    const out: Array<[number, number]> = [];
+    for (const f of s.fields) {
+      if ((f.attr & 0x07) !== 0x07) continue;
+      const start = Math.max(0, f.start);
+      const end = Math.min(s.size, f.end);
+      if (end > start) out.push([start, end]);
+    }
+    return out;
+  }
+
   private readScreenExtended(): Uint8Array {
     const s = this.screen;
     const out: number[] = [];
+    const hidden = new Uint8Array(s.size);
+    for (const [a, b] of this.nondisplayRanges()) hidden.fill(1, a, b);
+    const secret: Array<[number, number]> = [];
+    this.secretRanges = secret;
     for (let row = 0; row < s.rows; row++) {
       let end = (row + 1) * s.cols;
       while (end > row * s.cols && s.buffer[end - 1] === 0) end -= 1;
-      for (let i = row * s.cols; i < end; i++) out.push(s.buffer[i] as number);
+      for (let i = row * s.cols; i < end; i++) {
+        if (hidden[i]) {
+          const last = secret[secret.length - 1];
+          if (last && last[1] === out.length) last[1] += 1;
+          else secret.push([out.length, out.length + 1]);
+        }
+        out.push(s.buffer[i] as number);
+      }
       out.push(0xff);
     }
     return Uint8Array.from(out);
@@ -971,36 +997,49 @@ export class DataStreamProcessor {
     // layers come from closing the windows on the live screen, which is put back after.
     const snapshot = { buffer: s.buffer.slice(), fields: s.fields, windows: s.windows };
     s.windows = s.windows.slice();
-    const layers: number[][] = [];
+    const layers: Array<{ bytes: number[]; secret: Array<[number, number]> }> = [];
     while (s.windows.length > 0) {
       const win = s.windows[s.windows.length - 1]!;
       const body = [0xd9, WDSF_CREATE_WINDOW, ...win.wdsf];
       const layer = [O_SBA, win.row + 1, win.col + 1, O_WDSF, ((body.length + 2) >> 8) & 0xff, (body.length + 2) & 0xff, ...body];
+      const layerSecret: Array<[number, number]> = [];
       for (let r = 0; r < win.rows; r++) {
         const a = s.addr(win.row + r, win.col);
         layer.push(O_SBA, win.row + r + 1, win.col + 1);
-        this.dumpCells(layer, a, a + win.cols);
+        this.dumpCells(layer, a, a + win.cols, layerSecret);
       }
-      layers.unshift(layer);
+      layers.unshift({ bytes: layer, secret: layerSecret });
       this.removeWindow();
     }
     out.push(O_SBA, 1, 1);
-    this.dumpCells(out, 0, s.size);
+    const secret: Array<[number, number]> = [];
+    this.dumpCells(out, 0, s.size, secret);
     s.buffer.set(snapshot.buffer);
     s.fields = snapshot.fields;
     s.windows = snapshot.windows;
-    for (const layer of layers) out.push(...layer);
+    for (const layer of layers) {
+      for (const [a, b] of layer.secret) secret.push([out.length + a, out.length + b]);
+      out.push(...layer.bytes);
+    }
+    this.secretRanges = secret;
     out.push(O_IC, s.rowOf(s.cursor) + 1, s.colOf(s.cursor) + 1);
     return Uint8Array.from(out);
   }
 
   /** Appends the cells of [from, to) as WTD data, with a Start of Field order where a field begins. */
-  private dumpCells(out: number[], from: number, to: number): void {
+  private dumpCells(out: number[], from: number, to: number, secret?: Array<[number, number]>): void {
     const s = this.screen;
     const fieldsByAttr = new Map<number, Field>();
     for (const f of s.fields) fieldsByAttr.set(f.start - 1, f);
+    const hidden = new Uint8Array(s.size);
+    for (const [a, b] of this.nondisplayRanges()) hidden.fill(1, a, b);
     for (let i = from; i < to; i++) {
       const b = s.buffer[i] as number;
+      if (secret && hidden[i]) {
+        const last = secret[secret.length - 1];
+        if (last && last[1] === out.length) last[1] += 1;
+        else secret.push([out.length, out.length + 1]);
+      }
       const f = fieldsByAttr.get(i);
       if (f && isAttribute(b)) {
         out.push(O_SF, (f.ffw >> 8) & 0xff, f.ffw & 0xff);
