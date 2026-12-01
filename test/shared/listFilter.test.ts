@@ -52,20 +52,20 @@ describe('host code page list', () => {
 });
 
 describe('host code page order and labels', () => {
-  it('is alphabetical by name with the number after it', () => {
+  it('is in the order of the number, the number first', () => {
     const labels = pages.map((p) => p.label);
-    expect(labels).toContain('Germany / Austria (273)');
-    expect(labels).toContain('United States (037)');
-    expect(labels).toContain('Thai (838)');
-    const names = labels.map((l) => l.replace(/ \(\d+\)$/, ''));
-    const sorted = [...names].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
-    expect(names).toEqual(sorted);
-    expect(labels.indexOf('Germany / Austria (273)')).toBeLessThan(labels.indexOf('United States (037)'));
+    expect(labels).toContain('273 Germany / Austria');
+    expect(labels).toContain('037 United States');
+    expect(labels).toContain('838 Thai');
+    const numbers = pages.map((p) => Number(p.value));
+    expect(numbers).toEqual([...numbers].sort((a, b) => a - b));
+    expect(labels.indexOf('037 United States')).toBeLessThan(labels.indexOf('273 Germany / Austria'));
+    expect(labels.indexOf('838 Thai')).toBeLessThan(labels.indexOf(pages.find((p) => p.value === '1156')?.label ?? ''));
   });
 
   it('still finds a page typed as a number', () => {
     expect(find('273')).toEqual(['273']);
-    expect(pages.find((p) => p.value === '273')?.label).toBe('Germany / Austria (273)');
+    expect(pages.find((p) => p.value === '273')?.label).toBe('273 Germany / Austria');
   });
 });
 

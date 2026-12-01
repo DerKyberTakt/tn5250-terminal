@@ -962,7 +962,7 @@ button.iconbtn {
 }
 
 .combo-option.current::before {
-  content: '¹3';
+  content: '\2713';
   position: absolute;
   left: 6px;
 }

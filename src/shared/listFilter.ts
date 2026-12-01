@@ -35,7 +35,7 @@ export interface ListOption {
   words: string[];
 }
 
-/** The host code pages as list options (value = the CCSID), sorted by name: "Germany / Austria (273)", "United States (037)". */
+/** The host code pages as list options (value = the CCSID), in the order of the number, then the name: "037 United States", "273 Germany / Austria". */
 export function codePageOptions(): ListOption[] {
   const named = CODE_PAGES.map((c) => {
     const name = c.label.replace(/^\d+\s+/, '');
@@ -44,12 +44,12 @@ export function codePageOptions(): ListOption[] {
       ccsid: c.ccsid,
       option: {
         value: String(c.ccsid),
-        label: `${name} (${String(c.ccsid).padStart(3, '0')})`,
+        label: `${String(c.ccsid).padStart(3, '0')} ${name}`,
         words: [...wordsOf(c.label), ...c.words.flatMap(wordsOf)],
       },
     };
   });
-  named.sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || a.ccsid - b.ccsid);
+  named.sort((a, b) => a.ccsid - b.ccsid || a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
   return named.map((n) => n.option);
 }
 

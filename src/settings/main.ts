@@ -367,7 +367,6 @@ const PAGES: Array<{ id: string; title: string; group: string; fields: FieldSpec
       { kind: 'text', key: 'deviceName', label: 'Workstation ID', placeholder: 'blank = assigned by the host' },
       { kind: 'select', key: 'screenSize', label: 'Screen Size', options: [['24x80', '24x80 (IBM-3179-2)'], ['27x132', '27x132 (IBM-3477-FC)']], lockedWhen: (v) => (v.dbcs ? 'The double-byte display (beta) is 24x80 only (IBM-5555-C01); 27x132 is refused in this mode.' : undefined) },
       { kind: 'filterList', key: 'codePage', label: 'Host Code Page', list: 'codePage', lockedWhen: (v) => (v.dbcs ? 'The double-byte host code page below is used while the double-byte display (beta) is on.' : undefined) },
-      { kind: 'filterList', key: 'keyboardType', label: 'Keyboard type', list: 'keyboardType' },
       YESNO('dbcs', 'Double-byte display (beta)'),
       { kind: 'select', key: 'dbcsCodePage', label: 'Language and host code page (beta)', options: DBCS_LANGUAGES.map((l) => [String(l.ccsid), l.label]), showIf: 'dbcs' },
       { kind: 'static', label: 'Beta', text: 'Japanese, Korean and Chinese hosts: screens are drawn with double-byte characters across two cells. 24x80 only. You can sign on by typing single-byte text; typing double-byte text is not in the beta yet. Not tested against a real system: File > Save Trace… (desktop) or Save Trace (VS Code) after a session helps finish it.', showIf: 'dbcs' },

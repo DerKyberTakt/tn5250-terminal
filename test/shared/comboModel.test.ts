@@ -9,7 +9,7 @@ const cp = (current = '37'): ComboModel => new ComboModel(codePageOptions(), cur
 describe('combobox model', () => {
   it('closed, shows the current choice; the automatic entry is its label', () => {
     expect(kb('').currentLabel()).toBe('Automatic: USB');
-    expect(cp('273').currentLabel()).toBe('Germany / Austria (273)');
+    expect(cp('273').currentLabel()).toBe('273 Germany / Austria');
     expect(cp('37').isOpen).toBe(false);
   });
 
