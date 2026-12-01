@@ -47,15 +47,18 @@ const HOTSPOTS: Record<string, 'hotspotsPF' | 'hotspotsFP' | 'hotspotsF' | 'hots
 
 type FieldColor = 'colorGreen' | 'colorWhite' | 'colorRed' | 'colorTurquoise' | 'colorYellow' | 'colorPink' | 'colorBlue';
 
-/** [ColorRemap] keys of the seven 5250 field colors, as ACS names them (lower-cased). */
-const FIELD_COLORS: Record<string, [FieldColor, string]> = {
-  fgn: ['colorGreen', 'green'],
-  fwt: ['colorWhite', 'white'],
-  frd: ['colorRed', 'red'],
-  ftq: ['colorTurquoise', 'turquoise'],
-  fyw: ['colorYellow', 'yellow'],
-  fpk: ['colorPink', 'pink'],
-  fbl: ['colorBlue', 'blue'],
+/**
+ * [ColorRemap] keys of the seven 5250 field colors, as ACS names them (lower-cased), with
+ * the emulator settings for the text and for the background behind it.
+ */
+const FIELD_COLORS: Record<string, [FieldColor, `${FieldColor}Bg`]> = {
+  fgn: ['colorGreen', 'colorGreenBg'],
+  fwt: ['colorWhite', 'colorWhiteBg'],
+  frd: ['colorRed', 'colorRedBg'],
+  ftq: ['colorTurquoise', 'colorTurquoiseBg'],
+  fyw: ['colorYellow', 'colorYellowBg'],
+  fpk: ['colorPink', 'colorPinkBg'],
+  fbl: ['colorBlue', 'colorBlueBg'],
 };
 
 type ScreenColor =
@@ -334,24 +337,28 @@ export function importHod(text: string, fileName: string): HodImport {
     notes.push(`active field shown without its ${active.text} text`);
   }
 
-  // The emulator has one color per field color and no block behind it. When ACS draws a
-  // field color as dark text on a colored block (a production system in amber, say), the
-  // block color becomes the text color, so the remapped look still stands out. A block in
-  // the screen background color is no block at all.
-  const screen = session.colorBackground ?? '#000000';
-  for (const [key, [setting, label]] of Object.entries(FIELD_COLORS)) {
+  // Field colors: the text half is the field color, the background half the block ACS paints
+  // behind the field (dark text on amber for a production system, say). A black block, which
+  // is also what a color the profile leaves alone has, shows the screen background setting.
+  // Green is the color every position starts with, so its block fills all the screen the
+  // other colors leave: it becomes the screen background, and the other colors keep their
+  // own block wherever it differs from that.
+  const backdrop = session.colorBackground ?? '#000000';
+  const blockOf = (pair: { background: string } | undefined): string =>
+    !pair || pair.background === '#000000' ? backdrop : pair.background;
+  const screen = blockOf(hodColorPair(remap?.get('fgn') ?? ''));
+  if (screen !== backdrop) session.colorBackground = screen;
+  for (const [key, [setting, background]] of Object.entries(FIELD_COLORS)) {
     const pair = hodColorPair(remap?.get(key) ?? '');
-    if (!pair) continue;
-    if (pair.background === '#000000' || pair.background === screen) {
-      session[setting] = pair.text;
-    } else if (pair.text === '#000000') {
-      session[setting] = pair.background;
-      notes.push(`${label} shown as ${pair.background} text (ACS: black on ${pair.background})`);
-    } else {
-      session[setting] = pair.text;
-      notes.push(`${label} shown without its ${pair.background} block`);
-    }
+    if (pair) session[setting] = pair.text;
+    const block = blockOf(pair);
+    if (block !== screen) session[background] = block;
   }
+
+  // Without "Highlight active field", ACS shows no tint at all. The emulator shows none when
+  // the active field color is the screen background, and its default tint is made for a dark
+  // screen, so a profile that sets the screen color turns the tint off.
+  if (session.colorBackground && session.colorActiveField === undefined) session.colorActiveField = session.colorBackground;
 
   if (get('hostbackup1') || get('hostbackup2')) notes.push('backup hosts left out');
 

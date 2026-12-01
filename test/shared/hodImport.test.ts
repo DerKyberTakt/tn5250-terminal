@@ -204,23 +204,44 @@ describe('importHod', () => {
     const r = importHod(hod(['sessionType=2', 'host=h'], remap), 'Colors.hod');
     if (!r.ok) throw new Error(r.reason);
     expect(r.session).toMatchObject({ colorWhite: '#ffffff', colorBlue: '#0000ff' });
-    for (const key of ['colorRed', 'colorPink', 'colorBackground', 'colorActiveField']) expect(r.session).not.toHaveProperty(key);
+    for (const key of ['colorRed', 'colorPink', 'colorBackground', 'colorActiveField', 'colorWhiteBg', 'colorBlueBg']) expect(r.session).not.toHaveProperty(key);
     expect(r.notes).toEqual([]);
   });
 
-  it('shows black text on a colored block as text in the block color, with a note', () => {
+  it('takes a green block as the screen background, with the other colors on their black blocks', () => {
+    // 0x00CC9900_00000000: black text on amber.
     const r = importHod(hod(['sessionType=2', 'host=h'], ['[ColorRemap]', 'fGN=57589120528023552']), 'Prod.hod');
     if (!r.ok) throw new Error(r.reason);
-    expect(r.session.colorGreen).toBe('#cc9900');
-    expect(r.notes).toEqual(['green shown as #cc9900 text (ACS: black on #cc9900)']);
+    expect(r.session).toMatchObject({
+      colorBackground: '#cc9900',
+      colorActiveField: '#cc9900',
+      colorGreen: '#000000',
+      colorWhiteBg: '#000000',
+      colorRedBg: '#000000',
+      colorTurquoiseBg: '#000000',
+      colorYellowBg: '#000000',
+      colorPinkBg: '#000000',
+      colorBlueBg: '#000000',
+    });
+    expect(r.session).not.toHaveProperty('colorGreenBg');
+    expect(r.notes).toEqual([]);
   });
 
-  it('keeps the text color of colored text on a colored block, with a note', () => {
+  it('gives the other colors the screen background setting as their black block', () => {
+    // Amber green block on a brown screen setting, red text on a blue block.
+    const remap = ['[ColorRemap]', 'sBG=20587255718477824', 'fGN=57589120528023552', 'fRD=1095233372160'];
+    const r = importHod(hod(['sessionType=2', 'host=h'], remap), 'Brown.hod');
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.session).toMatchObject({ colorBackground: '#cc9900', colorWhiteBg: '#492400', colorRed: '#ff0000', colorRedBg: '#0000ff' });
+    expect(r.notes).toEqual([]);
+  });
+
+  it('carries colored text on a colored block with that background', () => {
     // 0x000000FF_00FFFFFF: white text on a blue block.
     const r = importHod(hod(['sessionType=2', 'host=h'], ['[ColorRemap]', 'fWT=1095233437695']), 'Blue.hod');
     if (!r.ok) throw new Error(r.reason);
-    expect(r.session.colorWhite).toBe('#ffffff');
-    expect(r.notes).toEqual(['white shown without its #0000ff block']);
+    expect(r.session).toMatchObject({ colorWhite: '#ffffff', colorWhiteBg: '#0000ff' });
+    expect(r.notes).toEqual([]);
   });
 
   it('carries the screen background, status line, crosshair ruler and column separator colors', () => {
@@ -262,11 +283,21 @@ describe('importHod', () => {
     expect(off.notes).toEqual([]);
   });
 
+  it('turns the active field tint off on a screen color the profile sets, unless ACS highlights it', () => {
+    const off = importHod(hod(['sessionType=2', 'host=h'], ['[ColorRemap]', 'sBG=20587255718477824']), 'Brown.hod');
+    if (!off.ok) throw new Error(off.reason);
+    expect(off.session).toMatchObject({ colorBackground: '#492400', colorActiveField: '#492400' });
+    const on = importHod(hod(['sessionType=2', 'host=h'], ['[ColorRemap]', 'sBG=20587255718477824', 'actF=71954239944917120', 'actFieldHilite=true']), 'Brown.hod');
+    if (!on.ok) throw new Error(on.reason);
+    expect(on.session).toMatchObject({ colorBackground: '#492400', colorActiveField: '#ffa200' });
+  });
+
   it('treats a field color block in the screen background color as no block', () => {
     // White text on brown (0x00492400_00FFFFFF) on a brown screen.
     const r = importHod(hod(['sessionType=2', 'host=h'], ['[ColorRemap]', 'sBG=20587255718477824', 'fWT=20587255735255039']), 'Brown.hod');
     if (!r.ok) throw new Error(r.reason);
     expect(r.session).toMatchObject({ colorBackground: '#492400', colorWhite: '#ffffff' });
+    expect(r.session).not.toHaveProperty('colorWhiteBg');
     expect(r.notes).toEqual([]);
   });
 
