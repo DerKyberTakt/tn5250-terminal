@@ -75,7 +75,7 @@ describe('SessionController double-byte beta', () => {
       events: Array<{ dir: string; hex: string }>;
     };
     expect(trace.term).toBe('IBM-5555-C01');
-    expect(trace.negotiated).toEqual(expect.arrayContaining(['TERMINAL-TYPE IBM-5555-C01', 'NEW-ENVIRON IBMIGCFEAT=2424J0', 'NEW-ENVIRON KBDTYPE=JKB', 'NEW-ENVIRON CODEPAGE=290', 'NEW-ENVIRON CHARSET=1172']));
+    expect(trace.negotiated).toEqual(expect.arrayContaining(['TERMINAL-TYPE IBM-5555-C01', 'NEW-ENVIRON IBMIGCFEAT=2424J4', 'NEW-ENVIRON KBDTYPE=JKB', 'NEW-ENVIRON CODEPAGE=290', 'NEW-ENVIRON CHARSET=1172']));
     expect(trace.dbcs?.codePage).toBe(930);
     expect(trace.records).toBe(1);
     // every byte of the exchange is in the trace: the host's negotiation, our answers, the record

@@ -52,10 +52,14 @@ export interface DbcsLanguage {
 }
 
 /**
- * The double-byte host code pages, by language. IBMIGCFEAT is `2424` + letter + `0` (RFC 4777
- * section 8: J Japanese, K Korean, S Simplified Chinese, C Traditional Chinese). The keyboard
- * type: JKB for Japanese Katakana pages (930), JPB for the Latin extended ones (939, 1399),
- * KOB, RCB, TAB. UNCONFIRMED: which of these the host wants for a given CCSID.
+ * The double-byte host code pages, by language. The keyboard type: JKB for Japanese Katakana
+ * pages (930), JPB for the Latin extended ones (939, 1399), KOB, RCB, TAB.
+ *
+ * Checked against a host (IBM i 7.5, device descriptions read with DSPDEVD, 2026-11-30): the
+ * reference client's sessions for 930, 939, 933 and a Traditional Chinese page were created as
+ * 5555-C01 with KBDTYPE and CHRID equal to the rows used here (JKB 1172/290, JPB 1172/1027,
+ * KOB 1173/833, TAB 1175/37) and with the device feature 2424J4 for every language.
+ * Simplified Chinese (RCB) was not checked.
  */
 export const DBCS_LANGUAGES: readonly DbcsLanguage[] = [
   { ccsid: 930, letter: 'J', label: '930 Japanese (Katakana-Kanji)', kbdType: 'JKB' },
@@ -76,9 +80,16 @@ export function dbcsLanguage(ccsid: number): DbcsLanguage | undefined {
 /** The terminal type of the double-byte colour display, 24 x 80 only (RFC 1205: IBM-5555-C01). */
 export const DBCS_TERMINAL_TYPE = 'IBM-5555-C01';
 
+/**
+ * IBMIGCFEAT. RFC 4777 section 8 describes the value as 2424 + a language letter + 0, and a host
+ * accepts 2424J0; the reference client sends 2424J4 for Japanese, Korean and Traditional Chinese
+ * alike, so that is what is sent here.
+ */
+export const DBCS_FEATURE = '2424J4';
+
 /** The NEW-ENVIRON values a double-byte session sends. */
 export interface DbcsEnvironment {
-  /** IBMIGCFEAT: `2424` + the language letter + `0`. */
+  /** IBMIGCFEAT: the same value for every language, see DBCS_FEATURE. */
   feature: string;
   kbdType: string;
   /** CODEPAGE and CHARSET of the keyboard type's row in IBM's table (the single-byte code page and character set id). */
@@ -92,7 +103,7 @@ export function dbcsEnvironment(ccsid: number, keyboardOverride = ''): DbcsEnvir
   const kbdType = keyboardOverride.trim().toUpperCase() || lang.kbdType;
   const row = KEYBOARD_TYPES.find((k) => k.type === kbdType);
   if (!row) return undefined;
-  return { feature: `2424${lang.letter}0`, kbdType, codePage: row.ccsid, charset: row.charset };
+  return { feature: DBCS_FEATURE, kbdType, codePage: row.ccsid, charset: row.charset };
 }
 
 /** The result of reading a buffer: one character (or marker) per cell, and what each cell is. */

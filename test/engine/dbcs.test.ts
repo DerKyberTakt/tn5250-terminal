@@ -89,15 +89,15 @@ function negotiate(s: Session5250, sent: Array<{ bytes: Uint8Array }>): { type: 
 describe('double-byte beta: negotiation', () => {
   const EXPECT: Array<[number, string, string, string, string]> = [
     // CCSID, IBMIGCFEAT, KBDTYPE, CODEPAGE, CHARSET (the row of IBM's keyboard table)
-    [930, '2424J0', 'JKB', '290', '1172'],
-    [939, '2424J0', 'JPB', '1027', '1172'],
-    [1399, '2424J0', 'JPB', '1027', '1172'],
-    [933, '2424K0', 'KOB', '833', '1173'],
-    [1364, '2424K0', 'KOB', '833', '1173'],
-    [935, '2424S0', 'RCB', '836', '1174'],
-    [1388, '2424S0', 'RCB', '836', '1174'],
-    [937, '2424C0', 'TAB', '37', '1175'],
-    [1371, '2424C0', 'TAB', '37', '1175'],
+    [930, '2424J4', 'JKB', '290', '1172'],
+    [939, '2424J4', 'JPB', '1027', '1172'],
+    [1399, '2424J4', 'JPB', '1027', '1172'],
+    [933, '2424J4', 'KOB', '833', '1173'],
+    [1364, '2424J4', 'KOB', '833', '1173'],
+    [935, '2424J4', 'RCB', '836', '1174'],
+    [1388, '2424J4', 'RCB', '836', '1174'],
+    [937, '2424J4', 'TAB', '37', '1175'],
+    [1371, '2424J4', 'TAB', '37', '1175'],
   ];
 
   for (const [ccsid, feature, kbd, codePage, charset] of EXPECT) {
