@@ -337,15 +337,22 @@ export function importHod(text: string, fileName: string): HodImport {
     notes.push(`active field shown without its ${active.text} text`);
   }
 
-  // Field colors: the text half is the field color, the background half the block ACS draws
-  // behind it (dark text on amber for a production system, say). A block in black or in the
-  // screen background color is no block at all, so that background stays blank.
-  const screen = session.colorBackground ?? '#000000';
+  // Field colors: the text half is the field color, the background half the block ACS paints
+  // behind the field (dark text on amber for a production system, say). A black block, which
+  // is also what a color the profile leaves alone has, shows the screen background setting.
+  // Green is the color every position starts with, so its block fills all the screen the
+  // other colors leave: it becomes the screen background, and the other colors keep their
+  // own block wherever it differs from that.
+  const backdrop = session.colorBackground ?? '#000000';
+  const blockOf = (pair: { background: string } | undefined): string =>
+    !pair || pair.background === '#000000' ? backdrop : pair.background;
+  const screen = blockOf(hodColorPair(remap?.get('fgn') ?? ''));
+  if (screen !== backdrop) session.colorBackground = screen;
   for (const [key, [setting, background]] of Object.entries(FIELD_COLORS)) {
     const pair = hodColorPair(remap?.get(key) ?? '');
-    if (!pair) continue;
-    session[setting] = pair.text;
-    if (pair.background !== '#000000' && pair.background !== screen) session[background] = pair.background;
+    if (pair) session[setting] = pair.text;
+    const block = blockOf(pair);
+    if (block !== screen) session[background] = block;
   }
 
   if (get('hostbackup1') || get('hostbackup2')) notes.push('backup hosts left out');

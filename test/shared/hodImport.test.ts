@@ -208,10 +208,30 @@ describe('importHod', () => {
     expect(r.notes).toEqual([]);
   });
 
-  it('carries black text on a colored block as black text on that background', () => {
+  it('takes a green block as the screen background, with the other colors on their black blocks', () => {
+    // 0x00CC9900_00000000: black text on amber.
     const r = importHod(hod(['sessionType=2', 'host=h'], ['[ColorRemap]', 'fGN=57589120528023552']), 'Prod.hod');
     if (!r.ok) throw new Error(r.reason);
-    expect(r.session).toMatchObject({ colorGreen: '#000000', colorGreenBg: '#cc9900' });
+    expect(r.session).toMatchObject({
+      colorBackground: '#cc9900',
+      colorGreen: '#000000',
+      colorWhiteBg: '#000000',
+      colorRedBg: '#000000',
+      colorTurquoiseBg: '#000000',
+      colorYellowBg: '#000000',
+      colorPinkBg: '#000000',
+      colorBlueBg: '#000000',
+    });
+    expect(r.session).not.toHaveProperty('colorGreenBg');
+    expect(r.notes).toEqual([]);
+  });
+
+  it('gives the other colors the screen background setting as their black block', () => {
+    // Amber green block on a brown screen setting, red text on a blue block.
+    const remap = ['[ColorRemap]', 'sBG=20587255718477824', 'fGN=57589120528023552', 'fRD=1095233372160'];
+    const r = importHod(hod(['sessionType=2', 'host=h'], remap), 'Brown.hod');
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.session).toMatchObject({ colorBackground: '#cc9900', colorWhiteBg: '#492400', colorRed: '#ff0000', colorRedBg: '#0000ff' });
     expect(r.notes).toEqual([]);
   });
 
