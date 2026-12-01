@@ -81,9 +81,11 @@ export function dbcsLanguage(ccsid: number): DbcsLanguage | undefined {
 export const DBCS_TERMINAL_TYPE = 'IBM-5555-C01';
 
 /**
- * IBMIGCFEAT. RFC 4777 section 8 describes the value as 2424 + a language letter + 0, and a host
- * accepts 2424J0; the reference client sends 2424J4 for Japanese, Korean and Traditional Chinese
- * alike, so that is what is sent here.
+ * IBMIGCFEAT. RFC 4777 section 8 describes the value as 2424 + a language letter + 0. The devices
+ * a host created for the reference client had 2424J4 for Japanese, Korean and Traditional Chinese
+ * alike, so that is what is sent here. OPEN: the same host recorded 2424J0 for this terminal's
+ * device whether 2424J0 or 2424J4 was sent, so it may not be taking the value from this variable
+ * as it is sent here; the session works either way.
  */
 export const DBCS_FEATURE = '2424J4';
 
