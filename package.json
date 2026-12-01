@@ -906,6 +906,12 @@
           "type": "string",
           "description": "TN5250: signon user. Set it on the TN5250 Settings page."
         },
+        "tn5250.connection.kerberosSignon": {
+          "scope": "application",
+          "default": false,
+          "type": "boolean",
+          "description": "Sign on with the Kerberos ticket of the PC logon (IBMTICKET), as ACS \"Use Kerberos principal name, no prompting\". Set it on the TN5250 Settings page."
+        },
         "tn5250.display.cursorStyle": {
           "default": "block",
           "type": "string",

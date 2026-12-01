@@ -34,6 +34,7 @@ const DEFAULT_KEYS: Record<keyof TerminalSettings, string | undefined> = {
   keepAlive: 'connection.keepAlive',
   autoSignon: 'connection.autoSignon',
   signonUser: 'connection.signonUser',
+  kerberosSignon: 'connection.kerberosSignon',
   demoMode: 'connection.demoMode',
   demoLabel: 'connection.demoLabel',
   demoColor: 'connection.demoColor',

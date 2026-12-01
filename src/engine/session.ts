@@ -13,6 +13,7 @@ import { DBCS_TERMINAL_TYPE, DbcsDecoder, dbcsEnvironment, type DbcsTables } fro
 import { Keyboard } from './keyboard';
 import { detectPcCommand, type PcCommandRequest } from './pco';
 import { Screen } from './screen';
+import { parseStartupResponse, type StartupResponse } from './startupResponse';
 import { TerminalState } from './state';
 import { TelnetSession } from './telnet';
 import type { KeyAction } from '../shared/keymap';
@@ -36,6 +37,8 @@ export interface SessionOptions {
    * Query reply that it has double-byte capability, and reads SO ... SI text.
    */
   dbcs?: DbcsTables;
+  /** Kerberos services token for automatic sign-on (IBMTICKET, RFC 4777 section 6). */
+  kerberosTicket?: Uint8Array;
 }
 
 /** Most keys kept while the keyboard is locked; ACS keeps a similar small buffer. */
@@ -64,6 +67,8 @@ export interface SessionEvents {
    * once the command was run (or refused). False shows the host's fallback screen.
    */
   pcCommand?(request: PcCommandRequest): boolean;
+  /** The host answered the device negotiation with a Startup Response Record (asked for with a Kerberos ticket). */
+  startupResponse?(response: StartupResponse): void;
 }
 
 /**
@@ -122,6 +127,7 @@ export class Session5250 {
         codePage: this.codePage.ccsid,
         keyboardType: options.keyboardType ?? '',
         dbcs: this.dbcs ? environment : undefined,
+        kerberosTicket: options.kerberosTicket,
       },
       {
         send: (bytes, forTrace) => this.events.send(bytes, forTrace),
@@ -308,6 +314,12 @@ export class Session5250 {
   }
 
   private onRecord(bytes: Uint8Array): void {
+    const startup = parseStartupResponse(bytes);
+    if (startup) {
+      if (startup.device) this.deviceName = startup.device;
+      this.events.startupResponse?.(startup);
+      return;
+    }
     let record;
     try {
       record = parseRecord(bytes);

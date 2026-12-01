@@ -255,6 +255,120 @@ describe('SessionController bypass sign-on', () => {
   });
 });
 
+describe('SessionController Kerberos sign-on', () => {
+  const IAC = 0xff;
+  const ascii = (s: string): number[] => Array.from(s, (c) => c.charCodeAt(0));
+  const contains = (hay: number[], needle: number[]): boolean => hay.some((_, i) => needle.every((b, k) => hay[i + k] === b));
+  const TICKET = Uint8Array.from([0x60, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x12, 0x34]);
+  const SEND_ENV = Uint8Array.from([IAC, 0xfa, 39, 1, 0, 3, IAC, 0xf0]);
+  const startup = (code: string): Uint8Array => {
+    const rec = new Uint8Array(0x49);
+    rec.set(hexToBytes(`004912A090000560060020C0003D0000${code}C6C9D5C4C5E5D340E4E2C5D9C3F140404040`));
+    return Uint8Array.from([...rec, IAC, 0xef]);
+  };
+  const frame = (hex: string): Uint8Array => {
+    const payload = hexToBytes(hex);
+    const total = 10 + payload.length;
+    return Uint8Array.from([(total >> 8) & 0xff, total & 0xff, 0x12, 0xa0, 0, 0, 4, 0, 0, 0x03, ...payload, IAC, 0xef]);
+  };
+  const SIGNON_SCREEN = '04110008' + '11060a' + '1d4000200010' + '11070a' + '1d4000270010' + '04520000';
+  const MENU_SCREEN = '04110008' + '11140a' + '1d4000200030' + '04520000';
+
+  function harness(ticket: () => Promise<{ token: Uint8Array; spn: string; source: string }>) {
+    vi.useRealTimers();
+    const profile: TerminalSettings = { ...SETTINGS_DEFAULTS, host: 'ibmi.example.com', port: 992, tls: true, kerberosSignon: true, autoSignon: true, signonUser: 'user1', deviceName: 'USERC1' };
+    const logs: string[] = [];
+    const failed: string[] = [];
+    const seen: Seen[] = [];
+    const hosts: string[] = [];
+    let passwordAsked = 0;
+    const transports: FakeTransport[] = [];
+    const controller = new SessionController(
+      profile,
+      {
+        screen: () => undefined,
+        status: (status, detail, info) => seen.push({ status, detail, info }),
+        alarm: () => undefined,
+        log: (m) => logs.push(m),
+        password: async () => {
+          passwordAsked += 1;
+          return 's3cret';
+        },
+        kerberosTicket: (host) => (hosts.push(host), ticket()),
+        kerberosFailed: (reason) => failed.push(reason),
+      },
+      (events) => {
+        const t = new FakeTransport(events);
+        transports.push(t);
+        return t;
+      },
+    );
+    const open = async (): Promise<FakeTransport> => {
+      const done = controller.connect();
+      await vi.waitFor(() => expect(transports.length).toBeGreaterThan(0));
+      const t = transports[transports.length - 1]!;
+      t.settle.resolve();
+      await done;
+      return t;
+    };
+    const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+    return { controller, logs, failed, seen, hosts, open, tick, passwordAsked: () => passwordAsked };
+  }
+
+  it('asks for a ticket for the host on connect and sends it with IBMSENDCONFREC, never the password', async () => {
+    const h = harness(async () => ({ token: TICKET, spn: 'krbsvr400/host.example.com', source: 'vscode' }));
+    const t = await h.open();
+    expect(h.hosts).toEqual(['host.example.com']);
+    t.events.data(SEND_ENV);
+    const wire = t.writes.flatMap((b) => [...b]);
+    expect(contains(wire, [3, ...ascii('IBMTICKET'), 1, 0x60, 0x11, 0x22])).toBe(true);
+    expect(contains(wire, [3, ...ascii('IBMSENDCONFREC'), 1, ...ascii('YES')])).toBe(true);
+    t.events.data(startup('C9F9F0F2'));
+    t.events.data(frame(MENU_SCREEN));
+    await h.tick();
+    expect(h.passwordAsked()).toBe(0);
+    expect(h.failed).toEqual([]);
+    expect(h.logs).toContain('Kerberos sign-on: signed on with the Kerberos ticket');
+    expect(h.logs.some((l) => l.includes('host startup response: I902 session started, workstation USERC1'))).toBe(true);
+    const trace = h.controller.exportTrace() as { events: Array<{ dir: string; hex: string }> };
+    expect(trace.events.filter((e) => e.dir === 'out').map((e) => e.hex).join('')).not.toContain('1122334455');
+  });
+
+  it('reports a Sign On screen after the ticket as a refused Kerberos sign-on and types no password', async () => {
+    const h = harness(async () => ({ token: TICKET, spn: 'krbsvr400/host.example.com', source: 'vscode' }));
+    const t = await h.open();
+    t.events.data(SEND_ENV);
+    t.events.data(startup('C9F9F0F2'));
+    t.events.data(frame(SIGNON_SCREEN));
+    await h.tick();
+    expect(h.failed).toHaveLength(1);
+    expect(h.failed[0]).toMatch(/Sign On screen/);
+    expect(h.passwordAsked()).toBe(0);
+  });
+
+  it('connects without a ticket when none can be had, and says why', async () => {
+    const h = harness(async () => {
+      throw new Error('no Kerberos ticket: SEC_E_NO_CREDENTIALS');
+    });
+    const t = await h.open();
+    t.events.data(SEND_ENV);
+    expect(contains(t.writes.flatMap((b) => [...b]), ascii('IBMTICKET'))).toBe(false);
+    expect(h.failed[0]).toMatch(/SEC_E_NO_CREDENTIALS/);
+    expect(h.seen.some((s) => s.status === 'connected')).toBe(true);
+  });
+
+  it('names the host\u2019s refusal in the status when it closes the connection', async () => {
+    const h = harness(async () => ({ token: TICKET, spn: 'krbsvr400/ibmi.example.com', source: 'vscode' }));
+    const t = await h.open();
+    t.events.data(SEND_ENV);
+    t.events.data(startup('F8F9F3F7'));
+    expect(h.failed[0]).toMatch(/8937 automatic sign-on rejected/);
+    h.controller.profile.deviceName = '';
+    t.events.close(true);
+    expect(h.seen[h.seen.length - 1]?.detail).toBe('connection closed by host: 8937 automatic sign-on rejected');
+  });
+});
+
 describe('SessionController TLS certificates', () => {
   it('a refused certificate reports its fingerprint to the host side and does not retry', async () => {
     vi.useRealTimers();

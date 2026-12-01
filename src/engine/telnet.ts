@@ -27,6 +27,7 @@ const NE_IS = 0;
 const NE_SEND = 1;
 const NE_VAR = 0;
 const NE_VALUE = 1;
+const NE_ESC = 2;
 const NE_USERVAR = 3;
 
 export interface TelnetOptions {
@@ -43,6 +44,12 @@ export interface TelnetOptions {
    * character set of that keyboard's row in IBM's table, in place of the single-byte values.
    */
   dbcs?: DbcsEnvironment;
+  /**
+   * Kerberos services token (GSS-API) for automatic sign-on (RFC 4777 section 6): sent once
+   * as the IBMTICKET user variable, with IBMSENDCONFREC=YES so the host answers with a
+   * Startup Response Record. Traces get the reply with the token left out.
+   */
+  kerberosTicket?: Uint8Array;
 }
 
 export interface TelnetCallbacks {
@@ -64,6 +71,21 @@ const FEED_SLICE = 16 * 1024;
 
 const ascii = (s: string): number[] => Array.from(s, (c) => c.charCodeAt(0) & 0x7f);
 
+/**
+ * A NEW-ENVIRON value of arbitrary bytes: VAR, VALUE, ESC and USERVAR are escaped with ESC
+ * (RFC 1572) and IAC is doubled (RFC 854), as RFC 4777 requires for IBMTICKET.
+ */
+export function environmentValue(bytes: ArrayLike<number>): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i] as number;
+    if (b <= NE_USERVAR) out.push(NE_ESC);
+    out.push(b);
+    if (b === IAC) out.push(IAC);
+  }
+  return out;
+}
+
 export class TelnetSession {
   private pending: number[] = [];
   private record: number[] = [];
@@ -73,6 +95,7 @@ export class TelnetSession {
   private failed = false;
   /** What this session said about itself: terminal type and NEW-ENVIRON variables, for a trace. */
   readonly announced: string[] = [];
+  private ticketSent = false;
 
   constructor(
     private readonly options: TelnetOptions,
@@ -189,18 +212,30 @@ export class TelnetSession {
       this.announced.push(`TERMINAL-TYPE ${this.options.terminalType}`);
       this.reply(IAC, SB, OPT_TERMINAL_TYPE, TT_IS, ...ascii(this.options.terminalType), IAC, SE);
     } else if (opt === OPT_NEW_ENVIRON && sub[1] === NE_SEND) {
-      this.reply(IAC, SB, OPT_NEW_ENVIRON, NE_IS, ...this.environmentReply(), IAC, SE);
+      const ticket = this.ticketSent ? undefined : this.options.kerberosTicket;
+      const reply = [IAC, SB, OPT_NEW_ENVIRON, NE_IS, ...this.environmentReply(ticket), IAC, SE];
+      if (ticket) {
+        this.ticketSent = true;
+        const masked = [IAC, SB, OPT_NEW_ENVIRON, NE_IS, ...this.environmentReply(new Uint8Array(0), false), IAC, SE];
+        this.callbacks.send(Uint8Array.from(reply), Uint8Array.from(masked));
+      } else {
+        this.callbacks.send(Uint8Array.from(reply));
+      }
     } else if (opt === OPT_NEW_ENVIRON && (sub[1] === NE_IS || sub[1] === 2)) {
       this.callbacks.environment?.(parseEnvironment(sub.slice(2)));
     }
   }
 
-  private environmentReply(): number[] {
+  /**
+   * `ticket`: the Kerberos token to send as IBMTICKET (empty = the variable without its value, for traces).
+   * `announce`: list the variables in `announced` (off for the masked copy of the same reply).
+   */
+  private environmentReply(ticket?: Uint8Array, announce = true): number[] {
     const out: number[] = [];
     const name = (this.options.deviceName ?? '').trim().toUpperCase();
     const put = (variable: string, value: string): void => {
       out.push(NE_USERVAR, ...ascii(variable), NE_VALUE, ...ascii(value));
-      this.announced.push(`NEW-ENVIRON ${variable}=${value}`);
+      if (announce) this.announced.push(`NEW-ENVIRON ${variable}=${value}`);
     };
     if (name) put('DEVNAME', name);
     const dbcs = this.options.dbcs;
@@ -210,18 +245,23 @@ export class TelnetSession {
       put('KBDTYPE', dbcs.kbdType);
       put('CODEPAGE', String(dbcs.codePage));
       put('CHARSET', dbcs.charset);
-      return out;
+    } else {
+      // KBDTYPE, CODEPAGE and CHARSET belong together (RFC 4777 section 4: the last two
+      // only count beside a KBDTYPE) and go with or without a device name: the host gives
+      // the virtual device it creates (QPADEVnnnn too) that keyboard type and character set,
+      // which is what turns the job's CCSID into the right letters on the screen. A code page
+      // the table does not know sends none of them and the host uses its system values.
+      const nls = this.options.codePage ? hostNls(this.options.codePage, this.options.keyboardType) : undefined;
+      if (nls) {
+        put('KBDTYPE', nls.kbdType);
+        put('CODEPAGE', String(this.options.codePage));
+        put('CHARSET', nls.charset);
+      }
     }
-    // KBDTYPE, CODEPAGE and CHARSET belong together (RFC 4777 section 4: the last two
-    // only count beside a KBDTYPE) and go with or without a device name: the host gives
-    // the virtual device it creates (QPADEVnnnn too) that keyboard type and character set,
-    // which is what turns the job's CCSID into the right letters on the screen. A code page
-    // the table does not know sends none of them and the host uses its system values.
-    const nls = this.options.codePage ? hostNls(this.options.codePage, this.options.keyboardType) : undefined;
-    if (nls) {
-      put('KBDTYPE', nls.kbdType);
-      put('CODEPAGE', String(this.options.codePage));
-      put('CHARSET', nls.charset);
+    if (ticket) {
+      out.push(NE_USERVAR, ...ascii('IBMTICKET'), NE_VALUE, ...environmentValue(ticket));
+      if (announce) this.announced.push(`NEW-ENVIRON IBMTICKET=(${ticket.length} bytes, not shown)`);
+      put('IBMSENDCONFREC', 'YES');
     }
     return out;
   }
