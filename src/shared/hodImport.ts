@@ -355,6 +355,11 @@ export function importHod(text: string, fileName: string): HodImport {
     if (block !== screen) session[background] = block;
   }
 
+  // Without "Highlight active field", ACS shows no tint at all. The emulator shows none when
+  // the active field color is the screen background, and its default tint is made for a dark
+  // screen, so a profile that sets the screen color turns the tint off.
+  if (session.colorBackground && session.colorActiveField === undefined) session.colorActiveField = session.colorBackground;
+
   if (get('hostbackup1') || get('hostbackup2')) notes.push('backup hosts left out');
 
   return { ok: true, session, notes };

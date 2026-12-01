@@ -214,6 +214,7 @@ describe('importHod', () => {
     if (!r.ok) throw new Error(r.reason);
     expect(r.session).toMatchObject({
       colorBackground: '#cc9900',
+      colorActiveField: '#cc9900',
       colorGreen: '#000000',
       colorWhiteBg: '#000000',
       colorRedBg: '#000000',
@@ -280,6 +281,15 @@ describe('importHod', () => {
     if (!off.ok) throw new Error(off.reason);
     expect(off.session).not.toHaveProperty('colorActiveField');
     expect(off.notes).toEqual([]);
+  });
+
+  it('turns the active field tint off on a screen color the profile sets, unless ACS highlights it', () => {
+    const off = importHod(hod(['sessionType=2', 'host=h'], ['[ColorRemap]', 'sBG=20587255718477824']), 'Brown.hod');
+    if (!off.ok) throw new Error(off.reason);
+    expect(off.session).toMatchObject({ colorBackground: '#492400', colorActiveField: '#492400' });
+    const on = importHod(hod(['sessionType=2', 'host=h'], ['[ColorRemap]', 'sBG=20587255718477824', 'actF=71954239944917120', 'actFieldHilite=true']), 'Brown.hod');
+    if (!on.ok) throw new Error(on.reason);
+    expect(on.session).toMatchObject({ colorBackground: '#492400', colorActiveField: '#ffa200' });
   });
 
   it('treats a field color block in the screen background color as no block', () => {
