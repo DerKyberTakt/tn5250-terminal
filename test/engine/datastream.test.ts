@@ -84,6 +84,29 @@ describe('DataStreamProcessor commands', () => {
     expect(screen.cursor).toBe(screen.addr(2, 0));
   });
 
+  it('SF ends the attribute of a field after its last place, where the host left that place empty', () => {
+    const { screen, proc } = setup();
+    // SF underlined (attr 24) len 4 "0137" with nothing after it; a second SF whose next place
+    // already holds the attribute 22 of what follows.
+    proc.process(hexToBytes('04110008' + '110301' + '22' + '110205' + '1d4000240004' + e('0137') + '1102' + '14' + '1d4000240003'));
+    expect(screen.buffer[screen.addr(1, 9)]).toBe(0x20);
+    expect(screen.buffer[screen.addr(1, 10)]).toBe(0x00);
+    // row 2 col 20 holds the field attribute, the field is cols 21-23 and reaches the row's end area untouched
+    expect(screen.buffer[screen.addr(1, 23)]).toBe(0x20);
+    // The mark survives the host clearing its format table (SOH), as the display keeps it.
+    proc.process(hexToBytes('04110008' + '0103000000'));
+    expect(screen.fields).toHaveLength(0);
+    expect(screen.buffer[screen.addr(1, 9)]).toBe(0x20);
+  });
+
+  it('SF leaves an attribute or a character that is already after the field', () => {
+    const { screen, proc } = setup();
+    proc.process(hexToBytes('04110008' + '11010a' + '22' + e('X') + '110105' + '1d4000240004' + '110205' + '1d4000240004' + e('12345')));
+    expect(screen.buffer[screen.addr(0, 9)]).toBe(0x22);
+    // Data the host writes past the field replaces the mark.
+    expect(screen.buffer[screen.addr(1, 9)]).toBe(cp.encodeString('5')[0]);
+  });
+
   it('SF creates fields from the format word and tracks MDT', () => {
     const { screen, proc } = setup();
     // SF ffw=4000 attr=20 len=5 "abc" then attr 20 ; second SF with FCW and MDT set

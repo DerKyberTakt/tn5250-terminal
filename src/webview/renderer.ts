@@ -8,7 +8,7 @@ import { inferTextWindows } from '../shared/textWindows';
 import { fitFont, shrinkScale } from './fit';
 import { placeWatermark, tileWatermark } from './watermark';
 import { scrollBarGeometry, scrollBarHit, type Rect, type ScrollBarGeometry, type ScrollHit } from './gui';
-import { WIDE_CONT, isContinuation, wideGlyphAt } from '../shared/wide';
+import { WIDE_CONT, backgroundCells, isContinuation, wideGlyphAt } from '../shared/wide';
 import { nextPaging, pagingBar, type PageView, type PagingState } from './subfilePaging';
 
 /** The lists whose page is remembered while another screen is shown. */
@@ -662,9 +662,11 @@ export class Renderer {
         continue; // the attribute position itself displays as a blank
       }
       const ch = s.text.charAt(i);
-      // A null cell outside any field shows nothing: no underline, no reverse.
-      const decorated = ch !== NULL || this.fieldMask[i] === 1;
-      if (!decorated || current.nondisplay) continue;
+      // A null cell shows as a blank with the attribute in force: the rest of an underlined or
+      // reverse image area that the host filled with nulls is underlined or reversed too,
+      // inside a field or not. A field's own attribute ends with the field: the engine puts a
+      // normal attribute after it when the host defines the field (DataStreamProcessor.startField).
+      if (current.nondisplay) continue;
       // Enhanced mode draws window borders as frames and selection indicators as widgets;
       // the characters the host sent for them stay hidden.
       if (enhanced && (this.windowBorderMask[i] === 1 || this.selectionMask[i] === 1)) continue;
@@ -680,12 +682,14 @@ export class Renderer {
       if (kind && current.color === 'green' && !current.reverse) fg = this.theme.colors[SYNTAX_COLORS[kind] ?? 'green'];
 
       const bg = this.theme.backgrounds?.[current.color] || '';
+      // Double-byte beta: both cells of a double-byte character are filled before its glyph.
+      const fill = backgroundCells(s.text, i);
       if (current.reverse) {
         ctx.fillStyle = fg;
-        ctx.fillRect(x, y, this.cellW + 0.5, this.cellH);
+        if (fill > 0) ctx.fillRect(x, y, this.cellW * fill + 0.5, this.cellH);
       } else if (bg && ch !== NULL) {
         ctx.fillStyle = bg;
-        ctx.fillRect(x, y, this.cellW + 0.5, this.cellH);
+        if (fill > 0) ctx.fillRect(x, y, this.cellW * fill + 0.5, this.cellH);
       }
       // Enhanced mode replaces the underline of input fields with boxes; everything else
       // the host underlines (headings, protected fields) keeps its underline.

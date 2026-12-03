@@ -869,6 +869,13 @@ export class DataStreamProcessor {
     const attr = r.u8();
     const declared = r.u16();
     this.put(attr);
+    // The display ends the field's attribute itself: the place after the field gets a normal
+    // attribute, which stays when the host later clears its format table. Seen on a host whose
+    // last input field of a line had nothing written after it: the reference client stops the
+    // underline with the field. Only an empty place is taken; an attribute or a character the
+    // host already put there stays, and whatever the host writes there next replaces it.
+    const after = this.addr + declared;
+    if (declared > 0 && after < this.screen.size && this.screen.buffer[after] === 0) this.screen.buffer[after] = ATTR_NORMAL;
     if (ffw !== undefined) {
       // The host names the length: a field never reaches past the end of the screen.
       const len = Math.min(declared, Math.max(0, this.screen.size - this.addr));

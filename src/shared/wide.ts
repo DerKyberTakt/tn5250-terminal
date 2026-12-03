@@ -30,6 +30,17 @@ export function wideGlyphAt(text: string, i: number): string | undefined {
   return text.charAt(i + 1) === WIDE_CONT ? c : undefined;
 }
 
+/**
+ * How many cells the background of a cell covers when it is painted: 2 for the first cell of a
+ * double-byte character (the glyph is drawn across both, so both are filled before it), 0 for
+ * its second cell (already filled; filling it again would cover the right half of the glyph),
+ * 1 for every other cell.
+ */
+export function backgroundCells(text: string, i: number): 0 | 1 | 2 {
+  if (isContinuation(text, i)) return 0;
+  return wideGlyphAt(text, i) === undefined ? 1 : 2;
+}
+
 /** The text of cells without the continuation markers: what Copy and Find see. A lone surrogate pair stays whole. */
 export function withoutContinuations(text: string): string {
   return text.split(WIDE_CONT).join('');
