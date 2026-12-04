@@ -203,7 +203,10 @@ export class TerminalPanel {
         signonHint: (info) => void this.signonHint(info.codePage, info.chars, info.paused === true),
         signonFailed: (info) => void this.signonFailed(info.key),
         signon: () => resolvedSessions().find((s) => s.name === profile.name && s.host === profile.host) ?? profile,
-        kerberosTicket: (host) => acquireKerberosTicket(host, defaultKerberosDeps(vscode.env.appRoot), (m) => this.output.appendLine(`[${label}] ${m}`)),
+        kerberosTicket: (host) => {
+          const live = resolvedSessions().find((s) => s.name === profile.name && s.host === profile.host) ?? profile;
+          return acquireKerberosTicket(host, defaultKerberosDeps(context.extensionPath), (m) => this.output.appendLine(`[${label}] ${m}`), live.kerberosDnsLookup);
+        },
         kerberosFailed: (reason) => void this.kerberosFailed(reason),
         log: (message) => this.output.appendLine(`[${label}] ${message}`),
         pcCommandPolicy: () => this.liveSettings().pcCommands,

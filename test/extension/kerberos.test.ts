@@ -13,7 +13,8 @@ const GSS = Buffer.from([0x60, 0x82, 0x09, 0xbe, 0x06, 0x09, 0x2a, 0x86, 0x48, 0
 function deps(over: Partial<KerberosDeps> = {}): KerberosDeps {
   return {
     platform: 'win32',
-    appRoot: 'C:/VSCode/resources/app',
+    arch: 'x64',
+    extensionRoot: 'C:/ext',
     reverse: async () => [],
     lookup: async () => '10.0.0.1',
     resolveCname: async () => {
@@ -43,17 +44,34 @@ function native(ok: string[], token: Buffer = GSS) {
 }
 
 describe('Kerberos service principal', () => {
+  it('uses only the host name as typed, in lower case, without asking DNS', async () => {
+    const asked: string[] = [];
+    const spy = deps({
+      reverse: async (ip) => (asked.push(`reverse ${ip}`), ['other.example.com']),
+      lookup: async (h) => (asked.push(`lookup ${h}`), '10.0.0.1'),
+      resolveCname: async (h) => (asked.push(`cname ${h}`), ['alias.example.com']),
+    });
+    expect(await principalHosts('ibmi.Example.COM.', spy)).toEqual(['ibmi.example.com']);
+    expect(await principalHosts('ibmi', spy)).toEqual(['ibmi']);
+    expect(await principalHosts('10.1.2.3', spy)).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
+  it('says to type the host name when it is an IP address and DNS lookup is off', async () => {
+    await expect(acquireKerberosTicket('10.1.2.3', deps())).rejects.toThrow(/IP address.*Find the service name through DNS/);
+  });
+
   it('uses a fully qualified host name as written, in lower case', async () => {
-    expect(await principalHosts('ibmi.Example.COM', deps({ reverse: async () => ['ibmi.example.com'] }))).toEqual(['ibmi.example.com']);
+    expect(await principalHosts('ibmi.Example.COM', deps({ reverse: async () => ['ibmi.example.com'] }), true)).toEqual(['ibmi.example.com']);
   });
 
   it('completes a short name and an IP address through DNS', async () => {
-    expect(await principalHosts('ibmi', deps({ reverse: async () => ['ibmi.example.com.'] }))).toEqual(['ibmi.example.com', 'ibmi']);
-    expect(await principalHosts('10.1.2.3', deps({ reverse: async (ip) => (ip === '10.1.2.3' ? ['ibmi.example.com'] : []) }))).toEqual(['ibmi.example.com']);
+    expect(await principalHosts('ibmi', deps({ reverse: async () => ['ibmi.example.com.'] }), true)).toEqual(['ibmi.example.com', 'ibmi']);
+    expect(await principalHosts('10.1.2.3', deps({ reverse: async (ip) => (ip === '10.1.2.3' ? ['ibmi.example.com'] : []) }), true)).toEqual(['ibmi.example.com']);
   });
 
   it('follows a CNAME alias to the system name', async () => {
-    const hosts = await principalHosts('as400.example.com', deps({ resolveCname: async () => ['ibmi01.example.com'], reverse: async () => ['ibmi01.example.com'] }));
+    const hosts = await principalHosts('as400.example.com', deps({ resolveCname: async () => ['ibmi01.example.com'], reverse: async () => ['ibmi01.example.com'] }), true);
     expect(hosts).toEqual(['as400.example.com', 'ibmi01.example.com']);
   });
 
@@ -62,10 +80,10 @@ describe('Kerberos service principal', () => {
     expect(servicePrincipal('ibmi.example.com', 'linux')).toBe('krbsvr400@ibmi.example.com');
   });
 
-  it('looks for VS Code\u2019s kerberos module unpacked from the asar, then plain', () => {
-    const [desktop, server] = nativeModuleCandidates('/app');
-    expect(desktop?.replace(/\\/g, '/')).toBe('/app/node_modules.asar.unpacked/kerberos/build/Release/kerberos.node');
-    expect(server?.replace(/\\/g, '/')).toBe('/app/node_modules/kerberos/build/Release/kerberos.node');
+  it('loads the bundled binary for the platform, then the one in node_modules', () => {
+    const [bundled, dev] = nativeModuleCandidates('/ext', 'linux', 'arm64');
+    expect(bundled?.replace(/\\/g, '/')).toBe('/ext/dist/native/kerberos-linux-arm64.node');
+    expect(dev?.replace(/\\/g, '/')).toBe('/ext/node_modules/kerberos/build/Release/kerberos.node');
   });
 
   it('only takes GSS-API tokens', () => {
@@ -75,16 +93,16 @@ describe('Kerberos service principal', () => {
 });
 
 describe('acquireKerberosTicket', () => {
-  it('gets the ticket from VS Code\u2019s kerberos module', async () => {
+  it('gets the ticket from the bundled kerberos module', async () => {
     const n = native(['krbsvr400/ibmi.example.com']);
     const t = await acquireKerberosTicket('ibmi.example.com', deps({ loadNative: () => n.mod }));
-    expect(t).toMatchObject({ spn: 'krbsvr400/ibmi.example.com', source: 'vscode' });
+    expect(t).toMatchObject({ spn: 'krbsvr400/ibmi.example.com', source: 'kerberos' });
     expect(Buffer.from(t.token).equals(GSS)).toBe(true);
   });
 
-  it('tries the next host name when the KDC does not know the first principal', async () => {
+  it('tries the next host name when the KDC does not know the first principal (DNS lookup on)', async () => {
     const n = native(['krbsvr400/ibmi01.example.com']);
-    const t = await acquireKerberosTicket('as400.example.com', deps({ loadNative: () => n.mod, resolveCname: async () => ['ibmi01.example.com'] }));
+    const t = await acquireKerberosTicket('as400.example.com', deps({ loadNative: () => n.mod, resolveCname: async () => ['ibmi01.example.com'] }), undefined, true);
     expect(n.asked).toEqual(['krbsvr400/as400.example.com', 'krbsvr400/ibmi01.example.com']);
     expect(t.spn).toBe('krbsvr400/ibmi01.example.com');
   });
@@ -99,12 +117,22 @@ describe('acquireKerberosTicket', () => {
     );
     expect(t.source).toBe('powershell');
     expect(asked).toEqual(['krbsvr400/ibmi.example.com']);
-    expect(logs.some((l) => /module not found/.test(l))).toBe(true);
+    expect(logs.some((l) => /no build for win32-x64/.test(l))).toBe(true);
+  });
+
+  it('names the load error when the module is there but does not load', async () => {
+    const failing = deps({
+      platform: 'linux',
+      loadNative: () => {
+        throw new Error('libgssapi_krb5.so.2: cannot open shared object file');
+      },
+    });
+    await expect(acquireKerberosTicket('ibmi.example.com', failing)).rejects.toThrow(/linux-x64 does not load: libgssapi_krb5/);
   });
 
   it('fails with the reasons when no source gives a GSS token', async () => {
     const n = native(['krbsvr400@ibmi.example.com'], Buffer.from('garbage-not-gss-token'));
     await expect(acquireKerberosTicket('ibmi.example.com', deps({ platform: 'linux', loadNative: () => n.mod }))).rejects.toThrow(/not a GSS-API token/);
-    await expect(acquireKerberosTicket('ibmi.example.com', deps({ platform: 'linux' }))).rejects.toThrow(/no Kerberos library/);
+    await expect(acquireKerberosTicket('ibmi.example.com', deps({ platform: 'linux' }))).rejects.toThrow(/no Kerberos library available \(the kerberos module has no build for linux-x64\)/);
   });
 });

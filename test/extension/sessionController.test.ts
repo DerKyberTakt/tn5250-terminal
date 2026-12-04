@@ -316,9 +316,9 @@ describe('SessionController Kerberos sign-on', () => {
   }
 
   it('asks for a ticket for the host on connect and sends it with IBMSENDCONFREC, never the password', async () => {
-    const h = harness(async () => ({ token: TICKET, spn: 'krbsvr400/host.example.com', source: 'vscode' }));
+    const h = harness(async () => ({ token: TICKET, spn: 'krbsvr400/ibmi.example.com', source: 'vscode' }));
     const t = await h.open();
-    expect(h.hosts).toEqual(['host.example.com']);
+    expect(h.hosts).toEqual(['ibmi.example.com']);
     t.events.data(SEND_ENV);
     const wire = t.writes.flatMap((b) => [...b]);
     expect(contains(wire, [3, ...ascii('IBMTICKET'), 1, 0x60, 0x11, 0x22])).toBe(true);
@@ -335,7 +335,7 @@ describe('SessionController Kerberos sign-on', () => {
   });
 
   it('reports a Sign On screen after the ticket as a refused Kerberos sign-on and types no password', async () => {
-    const h = harness(async () => ({ token: TICKET, spn: 'krbsvr400/host.example.com', source: 'vscode' }));
+    const h = harness(async () => ({ token: TICKET, spn: 'krbsvr400/ibmi.example.com', source: 'vscode' }));
     const t = await h.open();
     t.events.data(SEND_ENV);
     t.events.data(startup('C9F9F0F2'));

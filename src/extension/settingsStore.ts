@@ -35,6 +35,7 @@ const DEFAULT_KEYS: Record<keyof TerminalSettings, string | undefined> = {
   autoSignon: 'connection.autoSignon',
   signonUser: 'connection.signonUser',
   kerberosSignon: 'connection.kerberosSignon',
+  kerberosDnsLookup: 'connection.kerberosDnsLookup',
   demoMode: 'connection.demoMode',
   demoLabel: 'connection.demoLabel',
   demoColor: 'connection.demoColor',

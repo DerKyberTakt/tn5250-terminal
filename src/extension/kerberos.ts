@@ -10,15 +10,16 @@ import { join } from 'node:path';
  * as ACS "Use Kerberos principal name, no prompting". Nothing to configure: the service
  * principal is krbsvr400/<fully qualified host name>, worked out from the connection's
  * host and DNS, and the ticket comes from the logon session of the PC (SSPI on Windows,
- * GSSAPI elsewhere) through the `kerberos` module that VS Code itself ships for proxy
- * authentication. On Windows, PowerShell (.NET KerberosRequestorSecurityToken) is the
- * fallback when that module cannot be loaded. No secret is stored or logged.
+ * GSSAPI elsewhere) through the `kerberos` npm module, whose prebuilt binaries for each
+ * platform ship in dist/native (scripts/fetch-kerberos.mjs). On Windows, PowerShell (.NET
+ * KerberosRequestorSecurityToken) is the fallback when that module cannot be loaded. No
+ * secret is stored or logged.
  */
 export interface KerberosTicket {
   token: Uint8Array;
   /** The service principal the ticket is for. */
   spn: string;
-  /** Where it came from: 'vscode' (VS Code's kerberos module) or 'powershell'. */
+  /** Where it came from: 'kerberos' (the bundled kerberos module) or 'powershell'. */
   source: string;
 }
 
@@ -32,26 +33,31 @@ interface KerberosClientNative {
 
 export interface KerberosDeps {
   platform: NodeJS.Platform;
-  /** vscode.env.appRoot: VS Code's own application folder. */
-  appRoot?: string;
+  arch: string;
+  /** The extension's install folder (context.extensionPath). */
+  extensionRoot?: string;
   reverse(ip: string): Promise<string[]>;
   lookup(host: string): Promise<string>;
   resolveCname(host: string): Promise<string[]>;
-  loadNative(appRoot: string): KerberosNative | undefined;
+  loadNative(files: string[]): KerberosNative | undefined;
   powershell(spn: string): Promise<string>;
 }
 
 const SERVICE = 'krbsvr400';
+/** GSS_MECH_OID_KRB5 of the kerberos module: a plain Kerberos token, not SPNEGO, as IBM i expects. */
+const MECH_KRB5 = 9;
 
-/** Where VS Code keeps the `kerberos` module: unpacked from the asar in the desktop app, plain in the server. */
-export function nativeModuleCandidates(appRoot: string): string[] {
-  const rel = ['kerberos', 'build', 'Release', 'kerberos.node'];
-  return [join(appRoot, 'node_modules.asar.unpacked', ...rel), join(appRoot, 'node_modules', ...rel)];
+/** The binary for this platform in the VSIX, then the one `npm install` put in node_modules (development). */
+export function nativeModuleCandidates(extensionRoot: string, platform: string, arch: string): string[] {
+  return [
+    join(extensionRoot, 'dist', 'native', `kerberos-${platform}-${arch}.node`),
+    join(extensionRoot, 'node_modules', 'kerberos', 'build', 'Release', 'kerberos.node'),
+  ];
 }
 
-function loadNative(appRoot: string): KerberosNative | undefined {
+function loadNative(files: string[]): KerberosNative | undefined {
   const load = createRequire(__filename);
-  for (const file of nativeModuleCandidates(appRoot)) {
+  for (const file of files) {
     if (!existsSync(file)) continue;
     const mod = load(file) as Partial<KerberosNative>;
     if (typeof mod.initializeClient === 'function') return mod as KerberosNative;
@@ -78,9 +84,10 @@ function powershell(spn: string): Promise<string> {
   });
 }
 
-export const defaultDeps = (appRoot?: string): KerberosDeps => ({
+export const defaultDeps = (extensionRoot?: string): KerberosDeps => ({
   platform: process.platform,
-  appRoot,
+  arch: process.arch,
+  extensionRoot,
   reverse: (ip) => dns.reverse(ip),
   lookup: async (host) => (await dns.lookup(host)).address,
   resolveCname: (host) => dns.resolveCname(host),
@@ -97,13 +104,14 @@ const settle = async <T>(p: Promise<T>): Promise<T | undefined> => {
 };
 
 /**
- * Host names to try for the service principal, most likely first: the name as written
- * (a fully qualified name is what ACS uses), the target of a CNAME alias, and the name
- * the address resolves back to (for an IP address or a short name). Lower case, as IBM i
- * registers krbsvr400 principals.
+ * Host names to try for the service principal, in lower case as IBM i registers krbsvr400
+ * principals. By default only the name as typed (what ACS uses). With `useDns`, also the
+ * target of a CNAME alias and the name the address resolves back to (for an IP address or
+ * a short name): DNS answers are not authenticated, so they choose the service only on request.
  */
-export async function principalHosts(host: string, deps: Pick<KerberosDeps, 'reverse' | 'lookup' | 'resolveCname'>): Promise<string[]> {
+export async function principalHosts(host: string, deps: Pick<KerberosDeps, 'reverse' | 'lookup' | 'resolveCname'>, useDns = false): Promise<string[]> {
   const name = host.trim().toLowerCase().replace(/\.$/, '');
+  if (!useDns) return name && !isIP(name) ? [name] : [];
   const out: string[] = [];
   const add = (h: string | undefined): void => {
     const v = (h ?? '').trim().toLowerCase().replace(/\.$/, '');
@@ -131,29 +139,43 @@ export function isGssToken(token: Uint8Array): boolean {
 
 function fromNative(native: KerberosNative, spn: string): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
-    native.initializeClient(spn, {}, (err, client) => {
+    native.initializeClient(spn, { mechOID: MECH_KRB5 }, (err, client) => {
       if (err) return reject(err);
       client.step('', (stepErr, response) => (stepErr ? reject(stepErr) : resolve(Buffer.from(response, 'base64'))));
     });
   });
 }
 
-export async function acquireKerberosTicket(host: string, deps: KerberosDeps, log: (message: string) => void = () => undefined): Promise<KerberosTicket> {
-  const hosts = await principalHosts(host, deps);
-  if (!hosts.length) throw new Error(`no host name to build the Kerberos service principal from (${host})`);
+export async function acquireKerberosTicket(
+  host: string,
+  deps: KerberosDeps,
+  log: (message: string) => void = () => undefined,
+  useDns = false,
+): Promise<KerberosTicket> {
+  const hosts = await principalHosts(host, deps, useDns);
+  if (!hosts.length) {
+    throw new Error(
+      useDns
+        ? `no host name to build the Kerberos service principal from (${host})`
+        : `${host} is an IP address: the Kerberos service principal needs the host name; type it, or turn on Find the service name through DNS`,
+    );
+  }
   let native: KerberosNative | undefined;
-  if (deps.appRoot) {
+  const target = `${deps.platform}-${deps.arch}`;
+  let unavailable = `the kerberos module has no build for ${target}`;
+  if (deps.extensionRoot) {
     try {
-      native = deps.loadNative(deps.appRoot);
-      if (!native) log('Kerberos: VS Code kerberos module not found');
+      native = deps.loadNative(nativeModuleCandidates(deps.extensionRoot, deps.platform, deps.arch));
+      if (!native) log(`Kerberos: ${unavailable}`);
     } catch (err) {
-      log(`Kerberos: VS Code kerberos module not loadable: ${err instanceof Error ? err.message : String(err)}`);
+      unavailable = `the kerberos module for ${target} does not load: ${err instanceof Error ? err.message : String(err)}`;
+      log(`Kerberos: ${unavailable}`);
     }
   }
   const sources: Array<{ name: string; get(spn: string): Promise<Uint8Array> }> = [];
-  if (native) sources.push({ name: 'vscode', get: (spn) => fromNative(native, spn) });
+  if (native) sources.push({ name: 'kerberos', get: (spn) => fromNative(native, spn) });
   if (deps.platform === 'win32') sources.push({ name: 'powershell', get: async (spn) => Buffer.from(await deps.powershell(spn), 'base64') });
-  if (!sources.length) throw new Error('no Kerberos library available (the VS Code kerberos module was not found)');
+  if (!sources.length) throw new Error(`no Kerberos library available (${unavailable})`);
 
   const errors: string[] = [];
   for (const h of hosts) {

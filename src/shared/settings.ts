@@ -52,9 +52,11 @@ export interface TerminalSettings {
   /**
    * Sign on with the Kerberos ticket of the PC logon (ACS "Use Kerberos principal name, no
    * prompting"): no user ID or password; the host maps the principal to a user profile.
-   * The service principal (krbsvr400/<host>) is worked out from the host name.
+   * The service principal (krbsvr400/<host>) is the host name as typed.
    */
   kerberosSignon: boolean;
+  /** Also try the CNAME target and the reverse DNS name of the host for the service principal. */
+  kerberosDnsLookup: boolean;
   /** Marks the session as a demo/test system: tilted watermark, coloured frame, tab prefix. */
   demoMode: boolean;
   demoLabel: string;
@@ -225,6 +227,7 @@ export const SETTINGS_DEFAULTS: TerminalSettings = {
   autoSignon: false,
   signonUser: '',
   kerberosSignon: false,
+  kerberosDnsLookup: false,
   demoMode: false,
   demoLabel: 'DEMO',
   demoColor: '#ff9f1c',
