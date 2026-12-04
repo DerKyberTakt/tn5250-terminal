@@ -906,6 +906,18 @@
           "type": "string",
           "description": "TN5250: signon user. Set it on the TN5250 Settings page."
         },
+        "tn5250.connection.kerberosSignon": {
+          "scope": "application",
+          "default": false,
+          "type": "boolean",
+          "description": "Sign on with the Kerberos ticket of the PC logon (IBMTICKET), as ACS \"Use Kerberos principal name, no prompting\". Set it on the TN5250 Settings page."
+        },
+        "tn5250.connection.kerberosDnsLookup": {
+          "scope": "application",
+          "default": false,
+          "type": "boolean",
+          "description": "Kerberos sign-on: when the host name as typed has no ticket, also try the target of its CNAME alias and the name its address resolves back to. Set it on the TN5250 Settings page."
+        },
         "tn5250.display.cursorStyle": {
           "default": "block",
           "type": "string",
@@ -2273,7 +2285,7 @@
     "test:watch": "vitest",
     "check": "npm run typecheck && npm run lint && npm run test",
     "gen:keybindings": "node scripts/gen-keybindings.mjs",
-    "package": "npm run check && node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && node esbuild.mjs --production && node scripts/check-package.mjs && vsce package --no-dependencies",
+    "package": "npm run check && node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && node esbuild.mjs --production && node scripts/fetch-kerberos.mjs && node scripts/check-package.mjs && vsce package --no-dependencies",
     "vscode:prepublish": "node esbuild.mjs --production"
   },
   "devDependencies": {
@@ -2295,5 +2307,8 @@
   "galleryBanner": {
     "color": "#0b1a2b",
     "theme": "dark"
+  },
+  "dependencies": {
+    "kerberos": "7.1.0"
   }
 }
