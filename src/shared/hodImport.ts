@@ -11,7 +11,7 @@ import type { ColumnSeparators, ScreenSize, SessionOverrides, TerminalSettings, 
  * the values that have a matching emulator setting: the connection (host, port, TLS,
  * screen size, code page, workstation name, user profile, bypass signon), its behavior
  * (auto-connect, auto-reconnect, keep-alive, connection and inactivity timeouts,
- * type-ahead, alarm, key click), the display (rule line, column separators, status line, cursor,
+ * type-ahead, the enhanced interface (ENPTUI), alarm, key click), the display (rule line, column separators, status line, cursor,
  * font fit and style, watermark, the colors the profile remaps), paste and hotspot
  * options, the mouse wheel and the keyboard map stored in the profile. Everything else
  * keeps the emulator's Defaults. Passwords are never read.
@@ -238,6 +238,9 @@ export function importHod(text: string, fileName: string): HodImport {
   if (idle !== undefined && idle <= MAX_INACTIVITY_MINUTES) session.inactivityTimeoutMinutes = idle;
   const typeAheadOff = flag('disable_session_type_ahead');
   if (typeAheadOff !== undefined) session.typeAhead = !typeAheadOff;
+  // ENPTUI: the enhanced 5250 interface (GUI windows, scroll bars). A profile without it keeps the default (on).
+  const enptui = flag('enptui');
+  if (enptui !== undefined) session.enhancedInterface = enptui;
   const mute = flag('soundmute');
   const alarm = flag('soundalarm');
   if (mute) session.alarm = false;

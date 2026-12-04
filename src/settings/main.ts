@@ -335,6 +335,8 @@ const HELP: Partial<Record<Key, string>> = {
   keyClick: 'Play a quiet click for every key press.',
   errorSound:
     'Play a short low tone when a key or a paste is refused: an operator error (X II), a key pressed while the keyboard is locked, Paste Next with nothing left, or a paste that did not fit (Paste Next pastes the rest). Like the Error choice of the ACS clicker.',
+  enhancedInterface:
+    'On (default): the display tells the host it is an enhanced 5250 display, so the host sends GUI windows, scroll bars beside subfiles, menu bars, pull-downs and push buttons. Off: the host treats it as a plain character display and shows More... / Bottom, with windows and menus as text. Takes effect the next time the session connects.',
   typeAhead:
     'Keys pressed while the keyboard is locked (X SYSTEM) are kept and replayed when the host unlocks it, so you can type the next screen before it appears. An error message or Reset discards them.',
   mouseWheelPaging: 'The mouse wheel presses Page Up and Page Down (Roll). Ctrl+wheel always zooms.',
@@ -388,7 +390,7 @@ const PAGES: Array<{ id: string; title: string; group: string; fields: FieldSpec
       { kind: 'number', key: 'connectTimeoutSeconds', label: 'Connection Timeout (seconds)', min: 1, max: 600 },
       { kind: 'number', key: 'inactivityTimeoutMinutes', label: 'Inactivity Timeout (minutes, 0 = none)', min: 0, max: 10080 },
       YESNO('keepAlive', 'Keep-Alive'),
-      { kind: 'static', label: 'Enhanced interface (ENPTUI)', text: 'Always on: windows, menu bars, pull-downs, selection fields, scroll bars and the entry field extensions are drawn by the emulator (Enhanced style) or as characters (Classic style).' },
+      YESNO('enhancedInterface', 'Enhanced interface (ENPTUI: GUI windows, scroll bars, menus)'),
       { kind: 'heading', label: 'IBM i signon information' },
       YESNO('autoSignon', 'Bypass signon'),
       { kind: 'static', label: 'Warning', text: 'This session uses plain telnet: Bypass signon sends the user ID and password unencrypted on every connect and reconnect, as a typed sign-on does. Switch Protocol to TLS (port 992) where the host offers it.', showIf: 'autoSignon', hideIf: 'tls' },

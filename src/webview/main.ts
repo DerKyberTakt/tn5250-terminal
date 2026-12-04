@@ -181,6 +181,7 @@ function applyConfig(): void {
     autoFit: st.autoFit,
     fillWindow: st.fillWindow,
     screenOverflow: st.screenOverflow,
+    enhancedInterface: st.enhancedInterface,
     fontFamily: st.fontFamily,
     fontSize: st.fontSize,
     fontStyle: st.fontStyle,

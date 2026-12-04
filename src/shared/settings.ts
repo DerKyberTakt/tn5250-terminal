@@ -179,6 +179,8 @@ tabIcon: string;
   // Preferences
   mouseWheelPaging: boolean;
   typeAhead: boolean;
+  /** Answer the host's Query as an enhanced-interface (ENPTUI) display. Off: the host draws a plain character display (More... / Bottom, no GUI windows or scroll bars). Read at connect. */
+  enhancedInterface: boolean;
   alarm: boolean;
   keyClick: boolean;
   /** A short low tone when a key or a paste is refused (the ACS clicker's Error choice). */
@@ -324,6 +326,7 @@ tabIcon: '',
 
   mouseWheelPaging: true,
   typeAhead: true,
+  enhancedInterface: true,
   alarm: true,
   keyClick: false,
   errorSound: false,
@@ -413,6 +416,7 @@ export const CONNECTION_FIELDS = [
   'connectTimeoutSeconds',
   'keepAlive',
   'typeAhead',
+  'enhancedInterface',
   'autoReconnect',
   'inactivityTimeoutMinutes',
   'alarm',
@@ -439,6 +443,7 @@ export const CONNECTION_FIELD_LABELS: Record<ConnectionField, string> = {
   connectTimeoutSeconds: 'Connection Timeout',
   keepAlive: 'Keep-Alive',
   typeAhead: 'Type-ahead',
+  enhancedInterface: 'Enhanced interface (ENPTUI)',
   autoReconnect: 'Auto-Reconnect',
   inactivityTimeoutMinutes: 'Inactivity Timeout',
   alarm: 'Sound alarm',

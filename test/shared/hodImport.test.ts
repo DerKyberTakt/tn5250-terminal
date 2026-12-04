@@ -138,6 +138,15 @@ describe('importHod', () => {
     });
   });
 
+  it('takes the enhanced interface (ENPTUI) from the profile and leaves the default when it is missing', () => {
+    const off = importHod(hod(['sessionType=2', 'host=h', 'ENPTUI=false']), 'Off.hod');
+    const on = importHod(hod(['sessionType=2', 'host=h', 'ENPTUI=true']), 'On.hod');
+    const none = importHod(hod(['sessionType=2', 'host=h']), 'None.hod');
+    expect(off.ok && off.session.enhancedInterface).toBe(false);
+    expect(on.ok && on.session.enhancedInterface).toBe(true);
+    expect(none.ok && none.session.enhancedInterface).toBeUndefined();
+  });
+
   it('mutes the alarm when ACS mutes all sounds, and leaves unknown values to the Defaults', () => {
     const r = importHod(hod(['sessionType=2', 'host=h', 'soundAlarm=true', 'soundMute=true', 'columnSeparator=dashes', 'ruleLineStyle=box', 'mouseWheelEnabled=true', 'mouseWheelUp=[up]']), 'Mute.hod');
     if (!r.ok) throw new Error(r.reason);

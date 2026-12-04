@@ -162,6 +162,8 @@ export interface RendererOptions {
   fillWindow: boolean;
   /** A screen bigger than its box at zoom 1 or less: shrink the drawing to fit, or scroll. */
   screenOverflow: 'shrink' | 'scroll';
+  /** Off: no scroll bar of any kind beside lists (the host's or the one drawn for More... / Bottom). */
+  enhancedInterface: boolean;
   /** Font size in CSS pixels when autoFit is off. */
   fontSize: number;
   fontStyle: 'plain' | 'bold';
@@ -218,6 +220,7 @@ export class Renderer {
     autoFit: true,
     fillWindow: false,
     screenOverflow: 'shrink',
+    enhancedInterface: true,
     fontSize: 14,
     fontStyle: 'plain',
     textRendering: 'smooth',
@@ -324,7 +327,7 @@ export class Renderer {
     this.ranges = fieldRanges(screen);
     this.boxRanges = markedFieldRanges(screen);
     this.syntax = highlightScreen(screen);
-    this.subfiles = this.options.subfileScrollBar && !screen.gui?.scrollBars.length ? detectSubfiles(screen) : [];
+    this.subfiles = this.options.subfileScrollBar && this.options.enhancedInterface && !screen.gui?.scrollBars.length ? detectSubfiles(screen) : [];
     this.trackPaging(screen);
     this.refreshWindows();
     this.selectionMask = selectionWidgetCells(screen);
@@ -555,7 +558,7 @@ export class Renderer {
     if (!this.screen || this.viewportW <= 0 || this.viewportH <= 0) return;
     const { rows, cols } = this.screen;
     this.pad = this.options.uiMode === 'enhanced' ? this.theme.enhanced.padding : 0;
-    this.gutter = this.options.subfileScrollBar ? GUTTER : 0;
+    this.gutter = this.options.subfileScrollBar && this.options.enhancedInterface ? GUTTER : 0;
     const m = fitFont({
       boxW: this.viewportW - this.gutter,
       boxH: this.viewportH,
