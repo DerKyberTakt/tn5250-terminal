@@ -1,7 +1,7 @@
 import type { ConnectionStatus, HostToWebview, KeyEventInfo, OiaState, TerminalConfig, WebviewToHost } from '../shared/protocol';
 import { DEFAULT_OIA } from '../shared/protocol';
 import { classifyKey, keyName, type Keymap } from '../shared/keymap';
-import { doubleClickRange, fieldRanges, hotspotAt, urlAt } from '../shared/screenText';
+import { doubleClickRange, fieldRanges, hotspotAt, tripleClickRange, urlAt } from '../shared/screenText';
 import { SETTINGS_DEFAULTS, effectiveKeymap } from '../shared/settings';
 import { isBareModifier, isPassThrough, toKeyEventInfo, zoomActionFor } from './keyboard';
 import { startsDrag } from './clickDrag';
@@ -585,19 +585,32 @@ canvas.addEventListener('mouseup', (e) => {
   hostMouseEvent(e, 'up');
 });
 
+/** Selects what a double-click or a triple-click picks at the pointer, kept inside the input field when there is one. */
+function selectAtClick(e: MouseEvent, pick: typeof doubleClickRange): void {
+  const cell = cellFromMouse(e);
+  if (!cell || !lastScreen) return;
+  const field = fieldRanges(lastScreen).find((r) => r.row === cell.row && !r.bypass && cell.col >= r.col && cell.col < r.col + r.length);
+  const range = pick(renderer.rowText(cell.row), cell.col, field && { col: field.col, length: field.length });
+  if (range) renderer.selectRange(cell.row, range.start, range.end);
+}
+
 /**
- * Double-click: on a word, the word (kept inside the input field when there is one); on a
- * blank inside an input field, that field's run on the row (a PDM or SEU line, a 30-byte
- * description); on a blank elsewhere, nothing.
+ * Double-click: inside a quoted string, the text between the quotes; on a word, the word
+ * without the punctuation that ends it; on a blank inside an input field, that field's run on
+ * the row (a PDM or SEU line, a 30-byte description); on a blank elsewhere, nothing.
  */
 canvas.addEventListener('dblclick', (e) => {
   e.preventDefault();
   if (hostMouseEvent(e, 'dbl')) return;
-  const cell = cellFromMouse(e);
-  if (!cell || !lastScreen) return;
-  const field = fieldRanges(lastScreen).find((r) => r.row === cell.row && !r.bypass && cell.col >= r.col && cell.col < r.col + r.length);
-  const range = doubleClickRange(renderer.rowText(cell.row), cell.col, field && { col: field.col, length: field.length });
-  if (range) renderer.selectRange(cell.row, range.start, range.end);
+  selectAtClick(e, doubleClickRange);
+});
+
+/** Triple-click: everything between the blanks around the pointer, quotes and punctuation included. */
+canvas.addEventListener('click', (e) => {
+  if (e.detail !== 3 || e.button !== 0) return;
+  const code = mouseEventCode(e, 'down');
+  if (code !== undefined && hostMouseEvents.includes(code)) return;
+  selectAtClick(e, tripleClickRange);
 });
 
 function canvasPoint(e: MouseEvent): { x: number; y: number } {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decoratedFieldCells, expandTabs, fieldRanges, hotspotAt, isSignonScreen, markedFieldRanges, keyLabelsIn, urlAt, urlsIn, visibleRows, wordAt, doubleClickRange } from '../../src/shared/screenText';
+import { decoratedFieldCells, quotedSpans, tripleClickRange, expandTabs, fieldRanges, hotspotAt, isSignonScreen, markedFieldRanges, keyLabelsIn, urlAt, urlsIn, visibleRows, wordAt, doubleClickRange } from '../../src/shared/screenText';
 import { SETTINGS_DEFAULTS, buildTitle, copySessionAt, diffSettings, resolveSettings } from '../../src/shared/settings';
 
 describe('fieldRanges', () => {
@@ -112,6 +112,54 @@ describe('doubleClickRange', () => {
     expect(doubleClickRange(line, 9, field)).toEqual({ start: 5, end: 24 });
     expect(doubleClickRange(line, 4)).toBeUndefined();
     expect(doubleClickRange(line, 40)).toBeUndefined();
+  });
+
+  const pick = (l: string, col: number, f?: { col: number; length: number }): string | undefined => {
+    const r = doubleClickRange(l, col, f);
+    return r && l.slice(r.start, r.end + 1);
+  };
+  const whole = (l: string, col: number, f?: { col: number; length: number }): string | undefined => {
+    const r = tripleClickRange(l, col, f);
+    return r && l.slice(r.start, r.end + 1);
+  };
+
+  it('selects the text between quotes without the quotes; the triple-click takes all of it', () => {
+    const cl = "CALL PGM(MYLIB/MYPGM) PARM('HELLO' 'BIG WORLD')";
+    expect(pick(cl, cl.indexOf('HELLO') + 2)).toBe('HELLO');
+    expect(pick(cl, cl.indexOf("'HELLO"))).toBe('HELLO'); // on the quote itself
+    expect(pick(cl, cl.indexOf('WORLD'))).toBe('BIG WORLD'); // the whole string, blanks included
+    expect(whole(cl, cl.indexOf('HELLO') + 2)).toBe("PARM('HELLO'");
+    expect(whole(cl, cl.indexOf('WORLD'))).toBe("WORLD')");
+    expect(pick('SET X = "abc";', 10)).toBe('abc');
+  });
+
+  it('drops the punctuation that ends a word; the triple-click keeps it', () => {
+    const sql = 'SELECT A, B FROM LIB.FILE;';
+    expect(pick(sql, sql.indexOf('A,'))).toBe('A');
+    expect(pick(sql, sql.indexOf('FILE'))).toBe('LIB.FILE');
+    expect(whole(sql, sql.indexOf('FILE'))).toBe('LIB.FILE;');
+    expect(pick('Type choices, press Enter.', 22)).toBe('Enter');
+    expect(pick('Total: 10.50', 8)).toBe('10.50');
+    expect(pick('a ; b', 2)).toBe(';'); // nothing but punctuation: it stays
+  });
+
+  it('does not take an apostrophe inside a word, or a quote without a partner, for a string', () => {
+    const text = "don't forget the user's name";
+    expect(quotedSpans(text)).toEqual([]);
+    expect(pick(text, 1)).toBe("don't");
+    expect(pick("PARM('OPEN", 7)).toBe("PARM('OPEN");
+    expect(quotedSpans("TEXT('Kyle''s file') X('')")).toEqual([
+      { open: 5, close: 18 },
+      { open: 23, close: 24 },
+    ]);
+    expect(pick("TEXT('it''s') ", 7)).toBe("it''s");
+    expect(pick("X('') ", 2)).toBe("X('')"); // an empty string has nothing inside: the word
+  });
+
+  it('keeps a quoted string inside the input field the pointer is in', () => {
+    const l = "===> CALL PGM('ABCDEF')";
+    expect(pick(l, 16, { col: 5, length: 12 })).toBe('AB'); // the field ends after AB
+    expect(whole(l, 16, { col: 5, length: 12 })).toBe("PGM('AB");
   });
 });
 
