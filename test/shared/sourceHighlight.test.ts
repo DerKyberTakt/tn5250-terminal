@@ -311,6 +311,27 @@ describe('detectLanguage: file name is a hint, content decides', () => {
     expect(detectLanguage('MYSRC', undefined, CL_SRC, 1)).toBe('cl');
     expect(detectLanguage('MYSRC', undefined, SQL_UDF, 1)).toBe('sql');
     expect(detectLanguage('MYSRC', undefined, SQL_UDTF, 1)).toBe('sql');
+    // A script that only drops things, behind a block of comments (the second sample of issue #7).
+    const SQL_SCRIPT = [
+      '',
+      '    -- NOTE: The array of object types',
+      '    --       is no longer used. The drop',
+      '    --       stays here as an example.',
+      '',
+      'BEGIN',
+      '  DECLARE CONTINUE HANDLER FOR SQLException',
+      '  BEGIN   END;  -- Empty works like MONMSG CPF0000',
+      '    DROP TYPE     MYLIB.ARR_OBJTYPE;',
+      '    DROP TRIGGER  MYLIB.COL_UPPER;',
+      'END;',
+    ];
+    expect(detectLanguage('QUDFSRC', undefined, SQL_SCRIPT, 1)).toBe('sql');
+    // The handler alone decides; two DROP statements with a comment do too.
+    expect(detectLanguage('MYSRC', undefined, ['  DECLARE EXIT HANDLER FOR SQLSTATE \'42704\''], 1)).toBe('sql');
+    expect(detectLanguage('MYSRC', undefined, ['--  clean up', 'DROP TABLE MYLIB.T1;', 'DROP VIEW MYLIB.V1;'], 1)).toBe('sql');
+    // One DROP, or prose that begins with the word, is not enough.
+    expect(detectLanguage('MYSRC', undefined, ['DROP TABLE MYLIB.T1;'], 1)).toBeUndefined();
+    expect(detectLanguage('MYSRC', undefined, ['Drop the old files first.', 'Alter nothing else.'], 1)).toBeUndefined();
     expect(detectLanguage('MYSRC', undefined, DDS_SRC, 1)).toBe('dds');
     expect(detectLanguage('MYSRC', undefined, C_SRC, 1)).toBe('c');
     expect(detectLanguage('MYSRC', undefined, COBOL_SRC, 1)).toBe('cobol');

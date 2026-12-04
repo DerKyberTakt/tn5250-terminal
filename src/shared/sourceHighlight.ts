@@ -784,7 +784,13 @@ function scoreContent(rawLines: string[], firstColumn: number): Scores {
     else if (/^SELECT\b/i.test(u) && /\bFROM\b/i.test(u)) s.sql += 3;
     else if (/^(FROM|WHERE|GROUP\s+BY|ORDER\s+BY|HAVING|UNION(\s+ALL)?|(LEFT\s+(OUTER\s+)?|INNER\s+)?JOIN)\s+\S/i.test(u)) s.sql += 1;
     else if (/^(RETURNS\s+(TABLE|\w+)|LANGUAGE\s+SQL|READS\s+SQL\s+DATA|MODIFIES\s+SQL\s+DATA|NO\s+SQL|(NOT\s+)?DETERMINISTIC|EXTERNAL\s+NAME|PARAMETER\s+STYLE|SPECIFIC\s+\w+|DECLARE\s+\w+\s+(CURSOR|CHAR|VARCHAR|INT|INTEGER|DEC|DECIMAL|SMALLINT|BIGINT|DATE|TIMESTAMP)\b|RETURN\s+(SELECT|\())/i.test(u)) s.sql += 2;
-    else if (/^--\s?\S/.test(u)) s.sql += 0.5;
+    // SQL PL and the statements of a script that creates nothing: a condition handler is SQL
+    // and nothing else; DROP, ALTER, COMMENT ON, LABEL ON, GRANT and REVOKE name an SQL object.
+    else if (/^DECLARE\s+(CONTINUE|EXIT|UNDO)\s+HANDLER\s+FOR\b/i.test(u)) s.sql += 5;
+    else if (/^(DROP|ALTER)\s+(FUNCTION|PROCEDURE|TABLE|VIEW|INDEX|TRIGGER|ALIAS|TYPE|VARIABLE|SCHEMA|SEQUENCE|MASK|PERMISSION|SPECIFIC\s+(FUNCTION|PROCEDURE))\s+[\w."]/i.test(u)) s.sql += 3;
+    else if (/^(COMMENT|LABEL)\s+ON\s+\w/i.test(u) || /^(GRANT|REVOKE)\s+[\w ,]+\s+ON\s+\w/i.test(u)) s.sql += 3;
+    // A comment line, however far its text is indented after the two hyphens.
+    else if (/^--(\s|$)/.test(u) || /^--\S/.test(u)) s.sql += 0.5;
 
     // C / C++.
     if (/^#\s*(include|define|pragma|ifdef|ifndef|endif|elif|undef|if|else)\b/.test(u)) s.c += 3;
