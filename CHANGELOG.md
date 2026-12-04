@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.12 - unreleased
+- Import from ACS: the background half of each field colour comes over too (the `colorGreenBg` to `colorBlueBg` settings), so a profile with black text on amber looks the way it does in ACS. A green block becomes the screen background; a profile that sets the screen colour and does not highlight the active field gets no active field tint. Reverse image text takes the field's background when one is set. Thanks to Juan Concepcion (extension pull request #27).
 - Auto Enter fields (DDS `CHECK(ER)`): the field that fills, or its Field Exit, now sends the Enter key's code (X'F1'), so the program sees Enter. It sent X'3F', the selector light pen's auto enter, which a program that checks the key rejects (desktop issue #9).
 - Double-byte display (beta): a double-byte character in reverse image is whole again. The background was painted cell by cell, so the second cell covered the right half of the character.
 - Underline and reverse image now cover the empty places too. Where the host underlines an area and fills the rest of it with nulls, the underline stopped at the last character unless the area was an input field; it now runs to the end of the area, as on a 5250 display, and a reverse image bar runs to the end of its area in the same way. The attribute of a field ends with the field: the place after it gets a normal attribute when the host defines the field and left that place empty. This applies to single-byte sessions as well.

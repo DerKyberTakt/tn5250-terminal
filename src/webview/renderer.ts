@@ -684,6 +684,9 @@ export class Renderer {
       const bg = this.theme.backgrounds?.[current.color] || '';
       // Double-byte beta: both cells of a double-byte character are filled before its glyph.
       const fill = backgroundCells(s.text, i);
+      // Reverse image swaps the pair: the text takes the background set beside the field's
+      // text, or the screen background when that one is blank.
+      const reverseText = bg || this.theme.background;
       if (current.reverse) {
         ctx.fillStyle = fg;
         if (fill > 0) ctx.fillRect(x, y, this.cellW * fill + 0.5, this.cellH);
@@ -694,7 +697,7 @@ export class Renderer {
       // Enhanced mode replaces the underline of input fields with boxes; everything else
       // the host underlines (headings, protected fields) keeps its underline.
       if (current.underline && (!enhanced || this.boxedMask[i] !== 1)) {
-        ctx.fillStyle = current.reverse ? this.theme.background : fg;
+        ctx.fillStyle = current.reverse ? reverseText : fg;
         ctx.fillRect(x, y + this.cellH - 2, this.cellW + 0.5, 1);
       }
       if (current.columnSeparators && this.options.columnSeparators !== 'none' && (!enhanced || this.boxedMask[i] !== 1)) {
@@ -709,7 +712,7 @@ export class Renderer {
         const shown = glyph ?? ch;
         const span = glyph ? this.cellW * 2 : undefined;
         const onBox = selectedMask?.[i] === 1;
-        ctx.fillStyle = current.reverse ? this.theme.background : onBox ? selectionFg : fg;
+        ctx.fillStyle = current.reverse ? reverseText : onBox ? selectionFg : fg;
         if (glow && !onBox) {
           ctx.shadowColor = this.theme.enhanced.glowColor || fg;
           ctx.shadowBlur = this.theme.enhanced.glowStrength;
