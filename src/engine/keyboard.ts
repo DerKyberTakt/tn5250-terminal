@@ -50,7 +50,11 @@ export const AID: Partial<Record<KeyAction, number>> = {
   pf23: 0xbb,
   pf24: 0xbc,
 };
-const AID_AUTO_ENTER = 0x3f;
+/**
+ * Auto Enter (DDS CHECK(ER)): the field that fills, or its Field Exit, sends the Enter key's AID,
+ * so the program sees Enter. X'3F' is the selector light pen's auto enter, not this one.
+ */
+const AID_AUTO_ENTER = 0xf1;
 
 /** F-key number of an AID (1-24), 0 for other AIDs. */
 function pfNumber(aid: number): number {
