@@ -39,10 +39,18 @@ describe('Startup Response Record', () => {
   it('reaches the session as an event, not as a screen, and names the workstation', () => {
     const seen: StartupResponse[] = [];
     let updates = 0;
-    const s = new Session5250({}, { send: () => undefined, update: () => (updates += 1), startupResponse: (r) => seen.push(r) });
+    const s = new Session5250({ kerberosTicket: Uint8Array.from([0x60, 1, 2, 3]) }, { send: () => undefined, update: () => (updates += 1), startupResponse: (r) => seen.push(r) });
     s.feed(Uint8Array.from([...record('C9F9F0F2'), 0xff, 0xef]));
     expect(seen.map((r) => r.code)).toEqual(['I902']);
     expect(updates).toBe(0);
     expect(s.deviceName).toBe('PCPRINTER');
+  });
+
+  it('is not looked for in a session without a Kerberos ticket: its records are read as before', () => {
+    const seen: StartupResponse[] = [];
+    const s = new Session5250({ deviceName: 'MYDEV' }, { send: () => undefined, error: () => undefined, startupResponse: (r) => seen.push(r) });
+    s.feed(Uint8Array.from([...record('C9F9F0F2'), 0xff, 0xef]));
+    expect(seen).toEqual([]);
+    expect(s.deviceName).toBe('MYDEV');
   });
 });

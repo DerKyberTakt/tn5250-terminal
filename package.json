@@ -2312,8 +2312,5 @@
   "galleryBanner": {
     "color": "#0b1a2b",
     "theme": "dark"
-  },
-  "dependencies": {
-    "kerberos": "7.1.0"
   }
 }

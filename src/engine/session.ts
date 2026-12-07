@@ -98,6 +98,8 @@ export class Session5250 {
 
   /** Double-byte beta: set when the session was given tables and a known double-byte code page. */
   readonly dbcs: DbcsDecoder | undefined;
+  /** A Kerberos ticket goes out with this session, so the host answers with a Startup Response Record. */
+  private readonly expectsStartupResponse: boolean;
 
   constructor(
     options: SessionOptions,
@@ -109,6 +111,7 @@ export class Session5250 {
     this.screen.dbcs = this.dbcs;
     this.terminalType = this.dbcs ? DBCS_TERMINAL_TYPE : options.screenSize === '27x132' ? 'IBM-3477-FC' : 'IBM-3179-2';
     this.deviceName = options.deviceName ?? '';
+    this.expectsStartupResponse = options.kerberosTicket !== undefined;
     this.typeAhead = options.typeAhead ?? true;
     this.processor = new DataStreamProcessor(
       this.screen,
@@ -314,7 +317,8 @@ export class Session5250 {
   }
 
   private onRecord(bytes: Uint8Array): void {
-    const startup = parseStartupResponse(bytes);
+    // Only a session that asked for the record (IBMSENDCONFREC=YES goes with the ticket) looks for it.
+    const startup = this.expectsStartupResponse ? parseStartupResponse(bytes) : undefined;
     if (startup) {
       if (startup.device) this.deviceName = startup.device;
       this.events.startupResponse?.(startup);
