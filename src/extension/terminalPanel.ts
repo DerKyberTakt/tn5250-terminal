@@ -12,6 +12,7 @@ import { signonUser, type HistoryEntry } from '../shared/history';
 import * as path from 'node:path';
 import { buildDemoScreen } from '../engine/demoScreen';
 import { HostConnection } from './connection';
+import { acquireKerberosTicket, defaultDeps as defaultKerberosDeps } from './kerberos';
 import { runPcCommand } from './pcShell';
 import { SessionController } from './sessionController';
 import { readDefaults, readSessions, resolvedSessions, saveSession } from './settingsStore';
@@ -41,6 +42,8 @@ export class TerminalPanel {
   private historyEntry: HistoryEntry | undefined;
   /** Why the next disconnect happens, when the tab itself causes it. */
   private endReason: HistoryEntry['endedBy'] | undefined;
+  /** The Kerberos sign-on warning was shown for this tab. */
+  private kerberosWarned = false;
 
   private static changed(): void {
     for (const f of TerminalPanel.onDidChange) {
@@ -200,6 +203,11 @@ export class TerminalPanel {
         signonHint: (info) => void this.signonHint(info.codePage, info.chars, info.paused === true),
         signonFailed: (info) => void this.signonFailed(info.key),
         signon: () => resolvedSessions().find((s) => s.name === profile.name && s.host === profile.host) ?? profile,
+        kerberosTicket: (host) => {
+          const live = resolvedSessions().find((s) => s.name === profile.name && s.host === profile.host) ?? profile;
+          return acquireKerberosTicket(host, defaultKerberosDeps(context.extensionPath), (m) => this.output.appendLine(`[${label}] ${m}`), live.kerberosDnsLookup);
+        },
+        kerberosFailed: (reason) => void this.kerberosFailed(reason),
         log: (message) => this.output.appendLine(`[${label}] ${message}`),
         pcCommandPolicy: () => this.liveSettings().pcCommands,
         pcCommand: (kind, decision, wait) => this.handlePcCommand(kind, decision, wait),
@@ -335,6 +343,7 @@ export class TerminalPanel {
     this.rows = this.profile.screenSize === '27x132' ? 27 : 24;
     this.cols = this.profile.screenSize === '27x132' ? 132 : 80;
     this.endReason = 'reload';
+    this.kerberosWarned = false;
     this.disconnect();
     this.refreshTitle();
     this.pushConfig();
@@ -361,6 +370,18 @@ export class TerminalPanel {
     );
     if (choice === 'Open Settings') void vscode.commands.executeCommand('tn5250.openSettings');
     else if (choice === 'Learn more') void vscode.env.openExternal(vscode.Uri.parse('https://github.com/DerKyberTakt/tn5250-terminal#troubleshooting'));
+  }
+
+  /**
+   * Kerberos sign-on did not happen: the Sign On screen is shown instead. One toast per tab
+   * (reconnects would repeat it); saving the settings (reload) shows it again.
+   */
+  private async kerberosFailed(reason: string): Promise<void> {
+    if (this.kerberosWarned) return;
+    this.kerberosWarned = true;
+    const choice = await vscode.window.showWarningMessage(`TN5250: Kerberos sign-on: ${reason}. Sign on on the screen, or check the setup (Output channel TN5250).`, 'Open Settings', 'Show Output');
+    if (choice === 'Open Settings') void vscode.commands.executeCommand('tn5250.openSettings');
+    else if (choice === 'Show Output') this.output.show(true);
   }
 
   /** A bypass sign-on was refused: it is paused for that user and host so QMAXSIGN is not used up. */

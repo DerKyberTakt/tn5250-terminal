@@ -351,6 +351,20 @@ describe('importHod', () => {
     expect(off.session).not.toHaveProperty('autoSignon');
   });
 
+  it('switches Kerberos sign-on on for "Use Kerberos principal name, no prompting", without user or password', () => {
+    const terminal = ['sessionType=2', 'host=ibmi.example.com', 'port=992', 'SSL=true', 'ssoEnabled=true', 'ssoType=ssoUserKerberosTicket', 'acsPasswordPrompt=5_kerberos', 'acsPasswordPromptUsername=olduser', 'workstationID=USERC='];
+    const r = importHod(hod(terminal), 'Kerberos.hod');
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.session).toMatchObject({ kerberosSignon: true, tls: true, port: 992, deviceName: 'USERC=' });
+    expect(r.session).not.toHaveProperty('autoSignon');
+    expect(r.session).not.toHaveProperty('signonUser');
+    expect(r.notes).toEqual(['Kerberos sign-on']);
+
+    const disabled = importHod(hod(['sessionType=2', 'host=h', 'ssoEnabled=false', 'ssoType=ssoUserKerberosTicket']), 'Off.hod');
+    if (!disabled.ok) throw new Error(disabled.reason);
+    expect(disabled.session).not.toHaveProperty('kerberosSignon');
+  });
+
   it('writes an IPv4 address with leading zeros the way ACS reads it, with a note', () => {
     const r = importHod(hod(['sessionType=2', 'host=10.020.3.4']), 'Backup.hod');
     if (!r.ok) throw new Error(r.reason);

@@ -217,6 +217,11 @@ export function importHod(text: string, fileName: string): HodImport {
     session.autoSignon = true;
     notes.push(session.signonUser ? 'bypass signon: set the password with Set Password' : 'bypass signon: set the user ID, then the password with Set Password');
   }
+  // "Use Kerberos principal name, no prompting": the ticket of the PC logon, no password.
+  if (flag('ssoenabled') && /^ssouserkerberosticket$/i.test(get('ssotype'))) {
+    session.kerberosSignon = true;
+    notes.push('Kerberos sign-on');
+  }
   const autoConnect = flag('autoconnect');
   if (autoConnect !== undefined) session.autoConnect = autoConnect;
   const autoReconnect = flag('autoreconnect');
