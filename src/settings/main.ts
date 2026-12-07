@@ -2,6 +2,7 @@ import type { KeyAction } from '../shared/keymap';
 import { ACS_KEYMAP } from '../shared/keymap';
 import { KeyCapture } from './keyCapture';
 import { preserveScroll } from './scroll';
+import { hostLacks, rowShown, type HostKind } from './hostFields';
 import { KEYBOARD_LAYOUTS, MAIN_ROWS, NAV_ROWS, NUMPAD_ROWS, bindingsForCode, blockWidth, capLabel, capWidth, chordName, isLatched, keyFromCode, layoutById, mergePhysical, modsPrefix, nameUsesCode, primaryAcsKey, toggleCap, typesText, type ClickedChord, type KeyboardLayout, type KeyRow } from './visualKeyboard';
 import {
   COLOR_KEYS,
@@ -690,6 +691,7 @@ function searchFields(query: string): Array<{ page: (typeof PAGES)[number]; fiel
   for (const p of PAGES) {
     for (const f of p.fields) {
       if (f.kind === 'heading' || f.kind === 'preview' || f.kind === 'watermarkPreview' || f.kind === 'static' || f.kind === 'buttonRow') continue;
+      if ('key' in f && hostLacks(hostKind, f.key)) continue;
       const hay = [f.label, 'key' in f ? String(f.key) : '', 'key' in f ? (HELP[f.key] ?? '') : '', p.title, p.group].join(' ').toLowerCase();
       if (hay.includes(q)) out.push({ page: p, field: f });
     }
@@ -704,7 +706,7 @@ let searchQuery = '';
 /** Filter typed into the Keyboard page's own search box. */
 let keySearch = '';
 let fonts: Array<{ family: string; monospace: boolean }> = [];
-let hostKind: 'vscode' | 'desktop' = 'vscode';
+let hostKind: HostKind = 'vscode';
 let watermarkImageData: string | undefined;
 let fontFace: { family: string; url: string } | undefined;
 let monospaceOnly = true;
@@ -1068,9 +1070,7 @@ function filterList(which: 'codePage' | 'keyboardType', key: Key): HTMLElement {
 }
 
 function renderFieldInner(f: FieldSpec): HTMLElement | undefined {
-  if (f.showIf && !values[f.showIf]) return undefined;
-  if (f.showWhen && !f.showWhen[1].includes(String(values[f.showWhen[0]]))) return undefined;
-  if (f.hideIf && values[f.hideIf]) return undefined;
+  if (!rowShown(hostKind, values, { key: 'key' in f ? f.key : undefined, showIf: f.showIf, hideIf: f.hideIf, showWhen: f.showWhen })) return undefined;
   if (f.kind === 'heading') return el('h4', 'heading', f.label);
   if (f.kind === 'watermarkPreview') {
     const box = el('div', 'preview');
