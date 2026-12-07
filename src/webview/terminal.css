@@ -59,6 +59,34 @@ body {
   transform: translateY(0);
 }
 
+/* The note of the double-byte display (beta): at the bottom, over the screen, until it is
+   clicked or its time is up. */
+#beta-note {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  z-index: 3;
+  width: max-content;
+  max-width: min(640px, calc(100% - 28px));
+  padding: 8px 14px;
+  font: 500 13px/1.4 "Segoe UI", system-ui, sans-serif;
+  color: #fff;
+  background: rgb(20 20 20 / 90%);
+  border: 1px solid rgb(255 255 255 / 30%);
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 4px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+#beta-note.show {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, 0);
+}
+
 #screen {
   display: block;
   flex: none;

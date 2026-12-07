@@ -258,6 +258,7 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
       applyConfig();
       break;
     case 'status':
+      if (msg.status === 'connected' && status !== 'connected' && config.settings.dbcs) showBetaNote();
       status = msg.status;
       statusDetail = msg.detail;
       overlay.update(msg.status, msg.detail, msg.info);
@@ -499,6 +500,25 @@ function showZoom(zoom: number): void {
   zoomToast.classList.add('show');
   if (zoomToastTimer) clearTimeout(zoomToastTimer);
   zoomToastTimer = setTimeout(() => zoomToast?.classList.remove('show'), 1200);
+}
+
+// The double-byte display is new. Once per tab, when its session is connected, a note says so
+// and asks for a report when a screen looks wrong. A click puts it away; it goes by itself.
+let betaNoteShown = false;
+function showBetaNote(): void {
+  if (betaNoteShown) return;
+  betaNoteShown = true;
+  const note = document.createElement('div');
+  note.id = 'beta-note';
+  note.setAttribute('role', 'status');
+  note.textContent =
+    `Double-byte display (beta), host code page ${config.settings.dbcsCodePage}. ` +
+    'Does a screen look wrong, or does typing not work as it should? Please open an issue on the GitHub page of the project; a saved trace or diagnostic report helps.';
+  viewport.append(note);
+  const hide = (): void => note.classList.remove('show');
+  note.addEventListener('click', hide);
+  setTimeout(() => note.classList.add('show'), 50);
+  setTimeout(hide, 12000);
 }
 
 let wheelAccum = 0;
