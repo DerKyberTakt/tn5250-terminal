@@ -326,6 +326,52 @@ describe('double-byte beta: typing', () => {
     s.type('Z');
     expect(s.state.inputInhibited).toBe('error');
   });
+
+  it('a double-byte character typed into an open field is refused, never written as a question mark', () => {
+    const { s } = type(930, SBA(2, 1), SF(12, 0x8280), SBA(2, 2), [0xc1, 0xc2, 0xc3]);
+    const start = s.screen.fields[0]?.start ?? 0;
+    s.screen.cursor = start;
+    s.type('日');
+    expect(s.state.inputInhibited).toBe('error');
+    expect(s.state.errorMessage).toContain('Double-byte typing is not in the beta yet');
+    expect(Array.from(s.screen.buffer.slice(start, start + 3))).toEqual([0xc1, 0xc2, 0xc3]);
+    expect(s.screen.fields[0]?.mdt).toBe(false);
+  });
+
+  it('pasted double-byte text leaves the field as it was and the reason on show', () => {
+    const PASTE = { fieldWrap: true, stopAtProtected: true, moveCursorToEnd: true, tabMode: 'spaces' as const, tabSpaces: 1, tabColumns: 4 };
+    const { s } = type(930, SBA(2, 1), SF(12, 0x8280), SBA(2, 2), [0xc1, 0xc2, 0xc3]);
+    const start = s.screen.fields[0]?.start ?? 0;
+    s.screen.cursor = start;
+    s.paste('日本', PASTE);
+    expect(Array.from(s.screen.buffer.slice(start, start + 3))).toEqual([0xc1, 0xc2, 0xc3]);
+    expect(s.state.errorMessage).toContain('Double-byte typing is not in the beta yet');
+    // Single-byte text before it is pasted; the paste stops at the first double-byte character.
+    s.press('reset');
+    s.screen.cursor = start;
+    s.paste('XY日', PASTE);
+    expect(Array.from(s.screen.buffer.slice(start, start + 3))).toEqual([0xe7, 0xe8, 0xc3]);
+    expect(s.state.inputInhibited).toBe('error');
+  });
+
+  it('a question mark itself, and a paste on a single-byte host, are as before', () => {
+    const PASTE = { fieldWrap: true, stopAtProtected: true, moveCursorToEnd: true, tabMode: 'spaces' as const, tabSpaces: 1, tabColumns: 4 };
+    const { s } = type(930, SBA(2, 1), SF(12, 0x8280), SBA(2, 2));
+    const start = s.screen.fields[0]?.start ?? 0;
+    s.screen.cursor = start;
+    s.type('?');
+    expect(s.state.inputInhibited).toBe('none');
+    expect(s.screen.buffer[start]).toBe(0x6f);
+    // No double-byte display: a character the page lacks is still the substitute, and the paste goes on.
+    const sent: Uint8Array[] = [];
+    const plain = new Session5250({ codePage: 37 }, { send: (bytes) => sent.push(bytes) });
+    plain.processor.process(wtd(SBA(2, 1), SF(12), SBA(2, 2)));
+    const at = plain.screen.fields[0]?.start ?? 0;
+    plain.screen.cursor = at;
+    plain.paste('A日B', PASTE);
+    expect(Array.from(plain.screen.buffer.slice(at, at + 3))).toEqual([0xc1, 0x6f, 0xc2]);
+    expect(plain.state.inputInhibited).toBe('none');
+  });
 });
 
 describe('double-byte beta: cursor, selection, copy, find', () => {

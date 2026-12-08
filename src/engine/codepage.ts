@@ -58,6 +58,11 @@ export class CodePage {
     return code < 0x20 || (code >= 0x7f && code <= 0x9f) ? UNPRINTABLE : ch;
   }
 
+  /** Whether the page holds the character. */
+  has(ch: string): boolean {
+    return this.encodeMap.has(ch);
+  }
+
   /** Encodes one character; returns the substitute 0x6F ('?') when unmapped. */
   encode(ch: string): number {
     return this.encodeMap.get(ch) ?? 0x6f;

@@ -18,6 +18,39 @@ export function isBareModifier(k: KeyEventInfo): boolean {
 }
 
 /**
+ * A modifier key the keyboard map binds on its own (ACS: Right Ctrl = Enter, Left Ctrl =
+ * Reset) acts when it is released, and only when nothing else happened while it was down.
+ * Acting on the press sent Enter ahead of every Right Ctrl+V and Reset ahead of every
+ * Left Ctrl+C, and Reset on every AltGr character (Windows reports AltGr as Left Ctrl
+ * and Right Alt).
+ */
+export class ModifierTap {
+  private armed: string | undefined;
+
+  /** Any key going down (not an auto-repeat), before anything else looks at it: a key other than the waiting modifier makes a chord. */
+  key(code: string): void {
+    if (this.armed !== code) this.armed = undefined;
+  }
+
+  /** A modifier the terminal takes went down. `othersHeld`: another modifier key was already down. */
+  down(code: string, othersHeld: boolean): void {
+    this.armed = othersHeld ? undefined : code;
+  }
+
+  /** A mouse button, the wheel, or the window losing the keyboard: no tap. */
+  cancel(): void {
+    this.armed = undefined;
+  }
+
+  /** A modifier was released. True when that was a tap: its action is due now. */
+  up(code: string): boolean {
+    const tapped = this.armed === code;
+    this.armed = undefined;
+    return tapped;
+  }
+}
+
+/**
  * Keys the terminal leaves to the host (VS Code or the desktop window).
  *
  * - A Control key on its own is a terminal key when the keymap binds it (ACS: Right Ctrl

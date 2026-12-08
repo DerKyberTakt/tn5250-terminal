@@ -3,7 +3,7 @@ import { DEFAULT_OIA } from '../shared/protocol';
 import { classifyKey, keyName, type Keymap } from '../shared/keymap';
 import { doubleClickRange, fieldRanges, hotspotAt, tripleClickRange, urlAt } from '../shared/screenText';
 import { SETTINGS_DEFAULTS, effectiveKeymap } from '../shared/settings';
-import { isBareModifier, isPassThrough, toKeyEventInfo, zoomActionFor } from './keyboard';
+import { ModifierTap, isBareModifier, isPassThrough, toKeyEventInfo, zoomActionFor } from './keyboard';
 import { startsDrag } from './clickDrag';
 import { ConnectionOverlay } from './connectionOverlay';
 import { FindBar } from './findBar';
@@ -383,20 +383,31 @@ function extendKeyboardSelection(key: string): void {
 // spent leaving it — F10 had to be pressed twice. The same goes for a bare Alt: the
 // terminal takes Alt+arrow chords, so the host must not see the Alt press and release
 // on their own (VS Code's menu bar would take the focus).
+//
+// A modifier key bound on its own (Right Ctrl = Enter, Left Ctrl = Reset) acts here, on its
+// release, when nothing else was pressed while it was down (see ModifierTap).
+const modifierTap = new ModifierTap();
 window.addEventListener(
   'keyup',
   (e) => {
-    if (isPassThrough(toKeyEventInfo(e), keymap, config.host)) return;
+    const info = toKeyEventInfo(e);
+    const tapped = isBareModifier(info) && modifierTap.up(info.code);
+    if (isPassThrough(info, keymap, config.host)) return;
     e.preventDefault();
     e.stopPropagation();
+    if (tapped) terminalKey(info);
   },
   true,
 );
+for (const type of ['mousedown', 'wheel'] as const) window.addEventListener(type, () => modifierTap.cancel(), { capture: true, passive: true });
+window.addEventListener('blur', () => modifierTap.cancel());
 
 window.addEventListener(
   'keydown',
   (e) => {
     const info = toKeyEventInfo(e);
+    // Any other key while a modifier is down makes it a chord (Ctrl+V), not a tap.
+    if (!e.repeat) modifierTap.key(info.code);
     // Keys typed in the find bar belong to it: its own keys and the clipboard keys are
     // handled here, everything else does what it does in any text box.
     if (findBar.contains(e.target)) {
@@ -436,8 +447,12 @@ window.addEventListener(
     }
     e.preventDefault();
     e.stopPropagation();
-    // A held Control key auto-repeats: one Enter (Right Ctrl) or Reset, not a stream.
-    if (e.repeat && isBareModifier(info)) return;
+    // A modifier on its own acts when it is released (the keyup handler above). A held one
+    // auto-repeats: that changes nothing.
+    if (isBareModifier(info)) {
+      if (!e.repeat) modifierTap.down(info.code, otherModifierHeld(info));
+      return;
+    }
     const zoom = zoomActionFor(info);
     if (zoom) {
       const current = renderer.zoom;
@@ -447,44 +462,54 @@ window.addEventListener(
       logKey(`${keyName(info)}  -> zoom ${next.toFixed(2)}`);
       return;
     }
-    if (config.keyOverlay) post({ type: 'key', event: info });
-    const result = classifyKey(info, keymap);
-    // Copy, paste, find and the rule line are the terminal's own keys (the keymap decides
-    // which): they work while disconnected too.
-    if (result.kind === 'action' && (result.action === 'copy' || result.action === 'paste' || result.action === 'find' || result.action === 'rule')) {
-      logKey(`${keyName(info)}  -> ${result.action}`);
-      if (result.action === 'copy') copySelection();
-      // Paste: the keydown is cancelled above, so the browser never fires its own paste event;
-      // the host reads the clipboard and answers with a 'paste' message.
-      else if (result.action === 'paste') post({ type: 'paste' });
-      else if (result.action === 'find') openFind();
-      else toggleRuleLine();
-      return;
-    }
-    if (config.settings.keyClick) beep(1200, 0.02, 0.15);
-    // Not connected: the overlay takes Enter (reconnect) and Escape (stop); other keys go nowhere.
-    if (overlay.visible) {
-      overlay.handleKey(info.key);
-      logKey(`${keyName(info)}  -> (not connected)`);
-      return;
-    }
-    if (result.kind === 'text') {
-      // The overlay never shows what goes into a password field.
-      logKey(cursorInHiddenField || awaitingScreen ? '(key)  -> text, non-display field' : `${keyName(info)}  -> text`);
-      awaitingScreen = true;
-      post({ type: 'text', text: result.text });
-    } else if (result.kind === 'action' && result.action === 'printScreen') {
-      post({ type: 'printScreen' });
-    } else if (result.kind === 'action') {
-      logKey(`${keyName(info)}  -> ${result.action}`);
-      awaitingScreen = true;
-      post({ type: 'action', action: result.action });
-    } else {
-      logKey(`${keyName(info)}  -> (unmapped)`);
-    }
+    terminalKey(info);
   },
   { capture: true },
 );
+
+/** Another modifier key is down besides the one of this event (Shift does not count: Shift+Right Ctrl is a key name of its own). */
+function otherModifierHeld(k: KeyEventInfo): boolean {
+  return k.key === 'Control' ? k.alt || k.meta : k.key === 'Alt' ? k.ctrl || k.meta : k.ctrl || k.alt;
+}
+
+/** What a key the terminal took does: its text, its action, or nothing when the keyboard map has no entry. */
+function terminalKey(info: KeyEventInfo): void {
+  if (config.keyOverlay) post({ type: 'key', event: info });
+  const result = classifyKey(info, keymap);
+  // Copy, paste, find and the rule line are the terminal's own keys (the keymap decides
+  // which): they work while disconnected too.
+  if (result.kind === 'action' && (result.action === 'copy' || result.action === 'paste' || result.action === 'find' || result.action === 'rule')) {
+    logKey(`${keyName(info)}  -> ${result.action}`);
+    if (result.action === 'copy') copySelection();
+    // Paste: the keydown is cancelled, so the browser never fires its own paste event;
+    // the host reads the clipboard and answers with a 'paste' message.
+    else if (result.action === 'paste') post({ type: 'paste' });
+    else if (result.action === 'find') openFind();
+    else toggleRuleLine();
+    return;
+  }
+  if (config.settings.keyClick) beep(1200, 0.02, 0.15);
+  // Not connected: the overlay takes Enter (reconnect) and Escape (stop); other keys go nowhere.
+  if (overlay.visible) {
+    overlay.handleKey(info.key);
+    logKey(`${keyName(info)}  -> (not connected)`);
+    return;
+  }
+  if (result.kind === 'text') {
+    // The overlay never shows what goes into a password field.
+    logKey(cursorInHiddenField || awaitingScreen ? '(key)  -> text, non-display field' : `${keyName(info)}  -> text`);
+    awaitingScreen = true;
+    post({ type: 'text', text: result.text });
+  } else if (result.kind === 'action' && result.action === 'printScreen') {
+    post({ type: 'printScreen' });
+  } else if (result.kind === 'action') {
+    logKey(`${keyName(info)}  -> ${result.action}`);
+    awaitingScreen = true;
+    post({ type: 'action', action: result.action });
+  } else {
+    logKey(`${keyName(info)}  -> (unmapped)`);
+  }
+}
 
 /** The zoom level, bottom right of the screen for a moment after every change (Ctrl+wheel, Ctrl and +, -, 0). */
 let zoomToast: HTMLDivElement | undefined;

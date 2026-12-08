@@ -200,7 +200,8 @@ export class Keyboard {
         break;
       }
     }
-    this.clearError();
+    // The double-byte beta's refusal stays on show: it says why the paste stopped.
+    if (!this.state.errorMessage.startsWith('DBCS ')) this.clearError();
     if (!opt.moveCursorToEnd) {
       this.state.cursorPastEnd = false;
       this.state.autoAdvanced = false;
@@ -808,6 +809,12 @@ export class Keyboard {
     if (this.dbcsBlocks(f, set)) return;
     if (!this.validChar(f, ch)) return;
     const text = f.monocase ? ch.toUpperCase() : ch;
+    // Double-byte beta: a character the single-byte page does not hold (a kanji, a full-width
+    // kana) is refused. Written as the substitute it would reach the host as "?" in the data.
+    if (s.dbcsView() && !this.codePage.has(text)) {
+      this.error('DBCS');
+      return;
+    }
     const byte = this.codePage.encode(text);
     const cursor = s.cursor;
     this.state.autoAdvanced = false;
