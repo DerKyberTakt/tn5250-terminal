@@ -449,3 +449,35 @@ body.pointer-crosshair #screen {
     animation: none;
   }
 }
+
+/* Double-byte session: the text element the input method composes in, one character position at the cursor.
+   Invisible until a composition starts; then it shows the text being composed where it will be typed. */
+#ime-input {
+  position: absolute;
+  z-index: 5;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#ime-input.composing {
+  opacity: 1;
+  color: #fff;
+  caret-color: #fff;
+  background: #1c2433;
+  box-shadow: 0 0 0 1px #6a9cff;
+}
+
+/* In a field that hides its input the text being composed is hidden too. */
+#ime-input.composing.secret {
+  color: transparent;
+}

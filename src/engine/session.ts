@@ -32,9 +32,10 @@ export interface SessionOptions {
   enhanced?: boolean;
   /**
    * Double-byte display (beta): the tables of the host code page `codePage` (930, 939, 1399,
-   * 933, 1364, 935, 1388, 937 or 1371). The session then announces IBM-5555-C01 (24 x 80 only,
-   * `screenSize` is ignored), sends IBMIGCFEAT and the keyboard values, tells the host in the
-   * Query reply that it has double-byte capability, and reads SO ... SI text.
+   * 933, 1364, 935, 1388, 937 or 1371). The session then announces IBM-5555-C01 (for both
+   * screen sizes), sends IBMIGCFEAT and the keyboard values, tells the host in the Query reply
+   * what it can do (double-byte text, the graphic data type, grid lines, 27 x 132 when
+   * `screenSize` asks for it), and reads and types SO ... SI text.
    */
   dbcs?: DbcsTables;
   /** Kerberos services token for automatic sign-on (IBMTICKET, RFC 4777 section 6). */
@@ -109,14 +110,15 @@ export class Session5250 {
     this.dbcs = options.dbcs && environment ? new DbcsDecoder(options.codePage as number, options.dbcs) : undefined;
     this.codePage = this.dbcs ? this.dbcs.codePage : CodePage.get(options.codePage ?? 37);
     this.screen.dbcs = this.dbcs;
-    this.terminalType = this.dbcs ? DBCS_TERMINAL_TYPE : options.screenSize === '27x132' ? 'IBM-3477-FC' : 'IBM-3179-2';
+    const wide = options.screenSize === '27x132';
+    this.terminalType = this.dbcs ? DBCS_TERMINAL_TYPE : wide ? 'IBM-3477-FC' : 'IBM-3179-2';
     this.deviceName = options.deviceName ?? '';
     this.expectsStartupResponse = options.kerberosTicket !== undefined;
     this.typeAhead = options.typeAhead ?? true;
     this.processor = new DataStreamProcessor(
       this.screen,
       this.state,
-      { terminalType: this.terminalType, enhanced: options.enhanced ?? true, dbcs: this.dbcs !== undefined },
+      { terminalType: this.terminalType, enhanced: options.enhanced ?? true, dbcs: this.dbcs !== undefined, wide },
       this.codePage,
       { alarm: () => this.events.alarm?.(), trace: this.events.trace ? (l) => this.events.trace?.(l) : undefined },
     );

@@ -108,7 +108,7 @@ describe('double-byte beta: negotiation', () => {
       const sent: Array<{ bytes: Uint8Array }> = [];
       const s = new Session5250({ codePage: ccsid, dbcs: tables, screenSize: '27x132', deviceName: 'DBCS1' }, { send: (b) => sent.push({ bytes: b }) });
       const said = negotiate(s, sent);
-      // 27x132 is refused in this mode: the terminal type is always the 24 x 80 double-byte one.
+      // Both screen sizes use the double-byte terminal type; the Query reply carries the size.
       expect(said.type).toBe(DBCS_TERMINAL_TYPE);
       expect(said.type).toBe('IBM-5555-C01');
       expect(said.env.get('IBMIGCFEAT')).toBe(feature);
@@ -147,7 +147,7 @@ describe('double-byte beta: negotiation', () => {
 });
 
 describe('double-byte beta: Query reply (RFC 1205 section 5)', () => {
-  it('device type 5555 model C01 and byte 52 = B\'001\' (double-byte capability, presentation screen only)', () => {
+  it('device type 5555 model C01 and byte 52 = B010 (double-byte text and the graphic data type)', () => {
     const { s } = session(930);
     const reply = s.processor.process(hexToBytes('04f30005d97000'))[0]?.data as Uint8Array;
     expect(reply.length).toBe(67);
@@ -155,8 +155,8 @@ describe('double-byte beta: Query reply (RFC 1205 section 5)', () => {
     const e = (t: string): number[] => Array.from(t, (c) => s.codePage.encode(c));
     expect(Array.from(reply.subarray(30, 34))).toEqual(e('5555'));
     expect(Array.from(reply.subarray(34, 37))).toEqual(e('C01'));
-    expect(reply[52]).toBe(0x20);
-    expect((reply[52] as number) >> 5).toBe(1);
+    expect(reply[52]).toBe(0x40);
+    expect((reply[52] as number) >> 5).toBe(2);
   });
 
   it('without the beta byte 52 stays zero', () => {
@@ -276,100 +276,269 @@ describe('double-byte beta: field control words', () => {
   });
 });
 
-describe('double-byte beta: typing', () => {
+describe('double-byte typing', () => {
+  const PASTE = { fieldWrap: true, stopAtProtected: true, moveCursorToEnd: true, tabMode: 'spaces' as const, tabSpaces: 1, tabColumns: 4 };
   const type = (ccsid: number, ...orders: number[][]): ReturnType<typeof session> => {
     const x = session(ccsid);
     x.s.processor.process(wtd(...orders));
     return x;
   };
+  const field = (s: Session5250, n = 0): number[] => {
+    const f = s.screen.fields[n];
+    return f ? Array.from(s.screen.buffer.slice(f.start, f.end)) : [];
+  };
+  const start = (s: Session5250, n = 0): number => s.screen.fields[n]?.start ?? 0;
+  /** A DBCS-only field as the host writes it: SO in the first position, SI in the last. */
+  const bracketed = (len: number): number[] => [0x0e, ...new Array<number>(len - 2).fill(0), 0x0f];
+  const pad = (bytes: number[], len: number): number[] => [...bytes, ...new Array<number>(len - bytes.length).fill(0)];
 
   it('single-byte typing into an ordinary field works as before', () => {
     const { s } = type(930, SBA(2, 1), SF(8), SBA(2, 1));
-    s.screen.cursor = s.screen.fields[0]?.start ?? 0;
+    s.screen.cursor = start(s);
     s.type('ABC');
     expect(s.state.inputInhibited).toBe('none');
     expect(s.snapshot().text.slice(81, 84)).toBe('ABC');
   });
 
-  it('typing into a graphic or double-byte-only field is refused with the keyboard error state', () => {
-    for (const fcw of [0x8220, 0x8200]) {
-      const { s } = type(930, SBA(2, 1), SF(8, fcw));
-      s.screen.cursor = s.screen.fields[0]?.start ?? 0;
-      s.type('A');
-      expect(s.state.inputInhibited).toBe('error');
-      expect(s.state.errorMessage).toContain('Double-byte typing is not in the beta yet');
-      expect(s.state.refused).toBe(1);
-      expect(s.screen.buffer[s.screen.cursor]).toBe(0);
-      s.press('reset');
+  it('single-byte typing into an open field that holds no double-byte text is ordinary typing (a command line)', () => {
+    const { s } = type(930, SBA(2, 1), SF(12, 0x8280));
+    s.screen.cursor = start(s);
+    s.type('WRKACTJOB');
+    s.screen.cursor = start(s) + 3;
+    s.type('X');
+    expect(field(s)).toEqual(pad([0xe6, 0xd9, 0xd2, 0xe7, 0xc3, 0xe3, 0xd1, 0xd6, 0xc2], 12));
+  });
+
+  it('open field: double-byte characters are wrapped in SO and SI as they are typed, single-byte text goes on after them', () => {
+    for (const ccsid of [930, 939, 933, 935, 937]) {
+      const word = ccsid === 933 ? '한국' : ccsid === 935 ? '中国' : ccsid === 937 ? '中國' : '日本';
+      const { s } = type(ccsid, SBA(2, 1), SF(12, 0x8280));
+      s.screen.cursor = start(s);
+      s.type(`${word}A`);
       expect(s.state.inputInhibited).toBe('none');
+      expect(field(s)).toEqual(pad([...mixed(ccsid, word), 0xc1], 12));
+      expect(s.screen.fields[0]?.mdt).toBe(true);
+      // What the screen shows: the characters, each two cells wide.
+      expect(cellsText(s.snapshot(), { row1: 1, col1: 0, row2: 1, col2: 79 }, () => false).trim()).toBe(`${word} A`);
     }
   });
 
-  it('typing on a double-byte character of an open field is refused; before it, it works', () => {
-    const { s } = type(930, SBA(2, 1), SF(12, 0x8280), SBA(2, 2), [0xc1, ...mixed(930, '日本')]);
-    const start = s.screen.fields[0]?.start ?? 0;
-    s.screen.cursor = start + 2; // on the first wide character (A SO 日)
+  it('open field: A, then a double-byte word, then B', () => {
+    const { s } = type(930, SBA(2, 1), SF(12, 0x8280));
+    s.screen.cursor = start(s);
+    s.type('A日本B');
+    expect(field(s)).toEqual(pad([0xc1, ...mixed(930, '日本'), 0xc2], 12));
+  });
+
+  it('open field: typing on a double-byte character replaces it; a single-byte character there splits the run', () => {
+    const { s } = type(930, SBA(2, 1), SF(14, 0x8280), SBA(2, 2), [0xc1, ...mixed(930, '日本語')]);
+    const at = start(s);
+    s.screen.cursor = at + 4; // A SO 日 [本] 語 SI
     expect(s.screen.cellKind(s.screen.cursor)).toBe(CELL_WIDE);
     s.type('X');
-    expect(s.state.inputInhibited).toBe('error');
-    s.press('reset');
-    s.screen.cursor = start + 10;
-    s.type('B');
     expect(s.state.inputInhibited).toBe('none');
-    expect(s.screen.buffer[start + 10]).toBe(0xc2);
+    expect(field(s)).toEqual(pad([0xc1, ...mixed(930, '日'), 0xe7, ...mixed(930, '語')], 14));
   });
 
-  it('insert mode in a field that holds double-byte text is refused', () => {
-    const { s } = type(930, SBA(2, 1), SF(12, 0x8280), SBA(2, 2), [0xc1, ...mixed(930, '日')]);
-    s.screen.cursor = s.screen.fields[0]?.start ?? 0;
+  it('open field: insert mode puts a character in front; with no room left it is refused (0012)', () => {
+    const { s } = type(930, SBA(2, 1), SF(8, 0x8280), SBA(2, 2), [0xc1, ...mixed(930, '日')]);
+    s.screen.cursor = start(s);
     s.press('insert');
     s.type('Z');
+    expect(field(s)).toEqual(pad([0xe9, 0xc1, ...mixed(930, '日')], 8));
+    s.type('本');
+    // Z 本 A 日 would need ten positions.
     expect(s.state.inputInhibited).toBe('error');
+    expect(s.state.errorMessage).toContain('0012');
+    expect(field(s)).toEqual(pad([0xe9, 0xc1, ...mixed(930, '日')], 8));
   });
 
-  it('a double-byte character typed into an open field is refused, never written as a question mark', () => {
-    const { s } = type(930, SBA(2, 1), SF(12, 0x8280), SBA(2, 2), [0xc1, 0xc2, 0xc3]);
-    const start = s.screen.fields[0]?.start ?? 0;
-    s.screen.cursor = start;
+  it('open field: Backspace and Delete take whole characters and the shift bytes of a run that empties', () => {
+    const { s } = type(930, SBA(2, 1), SF(12, 0x8280));
+    s.screen.cursor = start(s);
+    s.type('A日本');
+    s.press('backspace');
+    expect(field(s)).toEqual(pad([0xc1, ...mixed(930, '日')], 12));
+    s.press('backspace');
+    expect(field(s)).toEqual(pad([0xc1], 12));
+    expect(s.screen.cursor).toBe(start(s) + 1);
+    s.type('日');
+    s.screen.cursor = start(s) + 2;
+    s.press('delete');
+    expect(field(s)).toEqual(pad([0xc1], 12));
+  });
+
+  it('open field: Field Exit and Erase EOF inside a run close it', () => {
+    const { s } = type(930, SBA(2, 1), SF(12, 0x8280), SBA(3, 1), SF(4));
+    s.screen.cursor = start(s);
+    s.type('日本語');
+    s.screen.cursor = start(s) + 3; // on the second character
+    s.press('eraseEof');
+    expect(field(s)).toEqual(pad(mixed(930, '日'), 12));
+    s.screen.cursor = start(s) + 1;
+    s.press('fieldExit');
+    expect(field(s)).toEqual(pad([], 12));
+    expect(s.screen.cursor).toBe(start(s, 1));
+  });
+
+  it('DBCS-only field (J): the host has put SO first and SI last; characters go between them and the field comes back whole', () => {
+    const { s, sent } = type(930, SBA(2, 1), SF(8, 0x8200), bracketed(8), SBA(3, 1), SF(4));
+    s.press('home');
+    expect(s.screen.cursor).toBe(start(s) + 1);
+    s.type('日本');
+    expect(field(s)).toEqual([0x0e, ...graphic(930, '日本'), 0, 0, 0x0f]);
+    expect(s.screen.cursor).toBe(start(s) + 5);
+    s.type('語');
+    // Full: the cursor is in the next field.
+    expect(field(s)).toEqual([0x0e, ...graphic(930, '日本語'), 0x0f]);
+    expect(s.screen.cursor).toBe(start(s, 1));
+    s.press('enter');
+    const record = bytesToHex(sent[sent.length - 1]?.bytes ?? new Uint8Array());
+    expect(record).toContain(bytesToHex(Uint8Array.from([0x0e, ...graphic(930, '日本語'), 0x0f])));
+  });
+
+  it('DBCS-only field: a single-byte character is refused (0060), the space bar gives the double-byte blank', () => {
+    const { s } = type(930, SBA(2, 1), SF(8, 0x8200), bracketed(8));
+    s.press('home');
+    s.type('A');
+    expect(s.state.inputInhibited).toBe('error');
+    expect(s.state.errorMessage).toContain('0060');
+    s.press('reset');
+    s.type('日 ');
+    expect(field(s)).toEqual([0x0e, ...graphic(930, '日'), 0x40, 0x40, 0, 0, 0x0f]);
+  });
+
+  it('DBCS-only field: Erase Input, Erase Field and Field Exit leave the SO and SI in place', () => {
+    const { s } = type(930, SBA(2, 1), SF(8, 0x8200), bracketed(8), SBA(3, 1), SF(4));
+    s.press('home');
+    s.type('日本');
+    s.press('eraseInput');
+    expect(field(s)).toEqual(bracketed(8));
+    expect(s.screen.cursor).toBe(start(s) + 1);
+    s.type('日本');
+    s.press('home');
+    s.press('fieldExit');
+    expect(field(s)).toEqual(bracketed(8));
+    s.press('home');
+    s.type('日');
+    s.press('eraseField');
+    expect(field(s)).toEqual(bracketed(8));
+  });
+
+  it('graphic field (G): pairs from the first position, no SO or SI', () => {
+    const { s } = type(930, SBA(2, 1), SF(6, 0x8220), SBA(3, 1), SF(4));
+    s.screen.cursor = start(s);
+    s.type('日本');
+    expect(field(s)).toEqual([...graphic(930, '日本'), 0, 0]);
+    s.type('A');
+    expect(s.state.errorMessage).toContain('0060');
+    s.press('reset');
+    s.type('語');
+    expect(field(s)).toEqual(graphic(930, '日本語'));
+    expect(s.screen.cursor).toBe(start(s, 1));
+    expect(cellsText(s.snapshot(), { row1: 1, col1: 0, row2: 1, col2: 79 }, () => false).trim()).toBe('日本語');
+  });
+
+  it('a DBCS-only field the host sent without SO and SI (the graphic field of a display that does not announce the type) takes pairs', () => {
+    const { s } = type(930, SBA(2, 1), SF(6, 0x8200));
+    s.screen.cursor = start(s);
+    s.type('日本');
+    expect(field(s)).toEqual([...graphic(930, '日本'), 0, 0]);
+    expect(cellsText(s.snapshot(), { row1: 1, col1: 0, row2: 1, col2: 79 }, () => false).trim()).toBe('日本');
+  });
+
+  it('either field (E): the first double-byte character makes it a double-byte field, SO first and SI last', () => {
+    const { s } = type(930, SBA(2, 1), SF(8, 0x8240));
+    s.screen.cursor = start(s);
+    s.type('日本');
+    expect(field(s)).toEqual([0x0e, ...graphic(930, '日本'), 0, 0, 0x0f]);
+    s.type('A');
+    expect(s.state.errorMessage).toContain('0060');
+    s.press('reset');
+    // Emptied, it is undecided again and takes single-byte text.
+    s.press('eraseField');
+    expect(field(s)).toEqual(pad([], 8));
+    expect(s.screen.cursor).toBe(start(s));
+    s.type('AB');
+    expect(field(s)).toEqual(pad([0xc1, 0xc2], 8));
+    s.type('日');
+    expect(s.state.errorMessage).toContain('0061');
+  });
+
+  it('an ordinary field refuses a double-byte character (0061) and never writes a question mark', () => {
+    const { s } = type(930, SBA(2, 1), SF(8), SBA(2, 2), [0xc1, 0xc2]);
+    s.screen.cursor = start(s);
     s.type('日');
     expect(s.state.inputInhibited).toBe('error');
-    expect(s.state.errorMessage).toContain('Double-byte typing is not in the beta yet');
-    expect(Array.from(s.screen.buffer.slice(start, start + 3))).toEqual([0xc1, 0xc2, 0xc3]);
+    expect(s.state.errorMessage).toContain('0061');
+    expect(field(s)).toEqual(pad([0xc1, 0xc2], 8));
     expect(s.screen.fields[0]?.mdt).toBe(false);
   });
 
-  it('pasted double-byte text leaves the field as it was and the reason on show', () => {
-    const PASTE = { fieldWrap: true, stopAtProtected: true, moveCursorToEnd: true, tabMode: 'spaces' as const, tabSpaces: 1, tabColumns: 4 };
-    const { s } = type(930, SBA(2, 1), SF(12, 0x8280), SBA(2, 2), [0xc1, 0xc2, 0xc3]);
-    const start = s.screen.fields[0]?.start ?? 0;
-    s.screen.cursor = start;
-    s.paste('日本', PASTE);
-    expect(Array.from(s.screen.buffer.slice(start, start + 3))).toEqual([0xc1, 0xc2, 0xc3]);
-    expect(s.state.errorMessage).toContain('Double-byte typing is not in the beta yet');
-    // Single-byte text before it is pasted; the paste stops at the first double-byte character.
+  it('pasting mixed text into an open field types it; into an ordinary field it stops at the first double-byte character with the reason on show', () => {
+    const open = type(930, SBA(2, 1), SF(14, 0x8280)).s;
+    open.screen.cursor = start(open);
+    open.paste('AB日本C', PASTE);
+    expect(field(open)).toEqual(pad([0xc1, 0xc2, ...mixed(930, '日本'), 0xc3], 14));
+    expect(open.state.inputInhibited).toBe('none');
+    const plain = type(930, SBA(2, 1), SF(8)).s;
+    plain.screen.cursor = start(plain);
+    plain.paste('XY日', PASTE);
+    expect(field(plain)).toEqual(pad([0xe7, 0xe8], 8));
+    expect(plain.state.errorMessage).toContain('0061');
+  });
+
+  it('a character the code page has in neither part is refused; half-width katakana are single-byte on 930', () => {
+    const { s } = type(930, SBA(2, 1), SF(12, 0x8280));
+    s.screen.cursor = start(s);
+    s.type('\u{1F600}');
+    expect(s.state.errorMessage).toContain('not in the host code page');
     s.press('reset');
-    s.screen.cursor = start;
-    s.paste('XY日', PASTE);
-    expect(Array.from(s.screen.buffer.slice(start, start + 3))).toEqual([0xe7, 0xe8, 0xc3]);
-    expect(s.state.inputInhibited).toBe('error');
+    s.type('ｱｲｳ');
+    expect(field(s)).toEqual(pad([0x81, 0x82, 0x83], 12));
+  });
+
+  it('the wave dash and the minus sign as Windows input methods give them find their double-byte pair', () => {
+    const { s } = type(930, SBA(2, 1), SF(12, 0x8280));
+    s.screen.cursor = start(s);
+    s.type('～－');
+    expect(s.state.inputInhibited).toBe('none');
+    const f = field(s);
+    expect(f[0]).toBe(0x0e);
+    expect(f[5]).toBe(0x0f);
+  });
+
+  it('every double-byte character of 930 that the tables read is typed back as the same pair', () => {
+    const dec = session(930).s.dbcs;
+    let n = 0;
+    for (const e of readUcmFixture(930)) {
+      if (e.flag !== 0 || e.bytes.length !== 2) continue;
+      const ch = String.fromCodePoint(e.code);
+      const shown = dec?.pair(e.bytes[0] as number, e.bytes[1] as number);
+      if (shown !== ch) continue; // shown as its base character only
+      const pair = dec?.encodePair(ch);
+      expect(pair, `U+${e.code.toString(16)}`).toBeDefined();
+      expect(dec?.pair((pair as number) >> 8, (pair as number) & 0xff)).toBe(ch);
+      n++;
+    }
+    expect(n).toBeGreaterThan(7000);
   });
 
   it('a question mark itself, and a paste on a single-byte host, are as before', () => {
-    const PASTE = { fieldWrap: true, stopAtProtected: true, moveCursorToEnd: true, tabMode: 'spaces' as const, tabSpaces: 1, tabColumns: 4 };
     const { s } = type(930, SBA(2, 1), SF(12, 0x8280), SBA(2, 2));
-    const start = s.screen.fields[0]?.start ?? 0;
-    s.screen.cursor = start;
+    const at = start(s);
+    s.screen.cursor = at;
     s.type('?');
     expect(s.state.inputInhibited).toBe('none');
-    expect(s.screen.buffer[start]).toBe(0x6f);
+    expect(s.screen.buffer[at]).toBe(0x6f);
     // No double-byte display: a character the page lacks is still the substitute, and the paste goes on.
     const sent: Uint8Array[] = [];
     const plain = new Session5250({ codePage: 37 }, { send: (bytes) => sent.push(bytes) });
     plain.processor.process(wtd(SBA(2, 1), SF(12), SBA(2, 2)));
-    const at = plain.screen.fields[0]?.start ?? 0;
-    plain.screen.cursor = at;
+    const p = plain.screen.fields[0]?.start ?? 0;
+    plain.screen.cursor = p;
     plain.paste('A日B', PASTE);
-    expect(Array.from(plain.screen.buffer.slice(at, at + 3))).toEqual([0xc1, 0x6f, 0xc2]);
+    expect(Array.from(plain.screen.buffer.slice(p, p + 3))).toEqual([0xc1, 0x6f, 0xc2]);
     expect(plain.state.inputInhibited).toBe('none');
   });
 });

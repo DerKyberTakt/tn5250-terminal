@@ -33,7 +33,7 @@ export interface TerminalSettings {
   /** KBDTYPE sent to the host with the workstation name (3 letters, e.g. USB); empty = the one IBM lists for the code page. */
   keyboardType: string;
   /**
-   * Double-byte display (beta): announce IBM-5555-C01 (24 x 80 only), send the language and the
+   * Double-byte display (beta): announce IBM-5555-C01 (both screen sizes), send the language and the
    * keyboard values, read SO ... SI text, draw double-byte characters over two cells. Typing
    * double-byte text is not in this step. Off by default: nothing changes then.
    */

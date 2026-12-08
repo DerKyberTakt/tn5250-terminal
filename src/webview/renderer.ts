@@ -505,6 +505,22 @@ export class Renderer {
     this.draw();
   }
 
+  /** A cell's box in canvas CSS pixels (the inverse of cellAt), for an element laid over the screen. */
+  cellBox(row: number, col: number): { left: number; top: number; width: number; height: number } {
+    const p = this.pad * this.scaleYValue;
+    return {
+      left: p + col * this.cellW * this.scaleXValue,
+      top: p + row * this.cellH * this.scaleYValue,
+      width: this.cellW * this.scaleXValue,
+      height: this.cellH * this.scaleYValue,
+    };
+  }
+
+  /** The CSS font of the screen text as it shows at the current scale. */
+  cssFont(): string {
+    return this.font(Math.max(6, Math.round(this.fontPx * this.scaleYValue)));
+  }
+
   /** Converts a point in canvas CSS pixels to a cell, clamped to the screen. */
   cellAt(x: number, y: number): { row: number; col: number } | undefined {
     if (!this.screen) return undefined;
@@ -727,6 +743,7 @@ export class Renderer {
     }
 
     if (this.options.underlineUrls) this.drawUrlUnderlines();
+    this.drawGridLines();
     this.drawWatermark(w, h);
     if (this.options.demoMode) this.drawDemo(w, h);
 
@@ -769,6 +786,44 @@ export class Renderer {
 
     // The rule line goes on top so it is always visible.
     this.drawRuleLine(w, h);
+  }
+
+  /**
+   * Grid lines of a double-byte display (DDS GRDLIN, GRDBOX): on the borders of the character
+   * positions, over the text. All in one colour, the palette's blue, as the IBM clients draw
+   * them whatever colour the display file names; the line type (solid, thick, double, dotted,
+   * dashed) is the host's.
+   */
+  private drawGridLines(): void {
+    const runs = this.screen?.grid;
+    if (!runs?.length) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.strokeStyle = this.theme.colors.blue;
+    ctx.lineCap = 'butt';
+    for (const r of runs) {
+      const along = r.side === 0 || r.side === 1;
+      const far = r.side === 1 || r.side === 3;
+      const width = r.style === 1 || r.style === 9 ? 2 : 1;
+      const double = r.style === 2 || r.style === 10;
+      ctx.lineWidth = width;
+      ctx.setLineDash(r.style === 3 ? [1, 2] : r.style >= 8 ? [5, 3] : []);
+      // The line lies just inside the border it belongs to; a double line has its twin two pixels further in.
+      for (const inset of double ? [width / 2, width / 2 + 2] : [width / 2]) {
+        ctx.beginPath();
+        if (along) {
+          const y = far ? this.y(r.row + 1) - inset : this.y(r.row) + inset;
+          ctx.moveTo(this.x(r.col), y);
+          ctx.lineTo(this.x(r.col + r.length), y);
+        } else {
+          const x = far ? this.x(r.col + 1) - inset : this.x(r.col) + inset;
+          ctx.moveTo(x, this.y(r.row));
+          ctx.lineTo(x, this.y(r.row + r.length));
+        }
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   /** Scroll bars: the host's (Define Scroll Bar Field) or the synthetic subfile ones. */

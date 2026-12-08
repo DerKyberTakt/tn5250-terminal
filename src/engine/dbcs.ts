@@ -77,7 +77,12 @@ export function dbcsLanguage(ccsid: number): DbcsLanguage | undefined {
   return DBCS_LANGUAGES.find((l) => l.ccsid === ccsid);
 }
 
-/** The terminal type of the double-byte colour display, 24 x 80 only (RFC 1205: IBM-5555-C01). */
+/**
+ * The terminal type of the double-byte colour display (RFC 1205: IBM-5555-C01), for both screen
+ * sizes: a session of 27 x 132 says in its Query reply that it shows both, and the host then
+ * sends its wide screens. Checked against an IBM i 7.5 host (2026-12-08): IBM-5555-G02 is taken
+ * but stays 24 x 80, and IBM-3477-FC with the double-byte variables is refused.
+ */
 export const DBCS_TERMINAL_TYPE = 'IBM-5555-C01';
 
 /**
@@ -114,8 +119,31 @@ export interface DbcsView {
   kinds: Uint8Array;
 }
 
+/**
+ * Characters a Windows keyboard or input method produces for which IBM's tables hold the
+ * neighbour: the wave dash, the double vertical line, the minus sign, cent, pound, not sign
+ * and the long dash. Looked up when the character itself has no double-byte pair.
+ */
+const INPUT_VARIANTS: Record<string, string> = {
+  '\uff5e': '\u301c',
+  '\u301c': '\uff5e',
+  '\u2225': '\u2016',
+  '\u2016': '\u2225',
+  '\uff0d': '\u2212',
+  '\u2212': '\uff0d',
+  '\uffe0': '\u00a2',
+  '\u00a2': '\uffe0',
+  '\uffe1': '\u00a3',
+  '\u00a3': '\uffe1',
+  '\uffe2': '\u00ac',
+  '\u00ac': '\uffe2',
+  '\u2015': '\u2014',
+  '\u2014': '\u2015',
+};
+
 export class DbcsDecoder {
   readonly codePage: CodePage;
+  private pairs: Map<string, number> | undefined;
 
   constructor(
     readonly ccsid: number,
@@ -132,6 +160,38 @@ export class DbcsDecoder {
     if (c !== '￿') return c;
     const x = this.tables.dbx[lead * 256 + trail];
     return x === undefined ? undefined : String.fromCodePoint(x);
+  }
+
+  /**
+   * The double-byte pair of a character as lead * 256 + trail, for typing; undefined when the
+   * code page has none. Where several pairs show the same character the lowest one is taken.
+   */
+  encodePair(ch: string): number | undefined {
+    if (!this.pairs) {
+      const map = new Map<string, number>();
+      const skip = new Set(this.tables.baseOnly ?? []);
+      const leads = Object.keys(this.tables.db)
+        .map(Number)
+        .sort((a, b) => a - b);
+      for (const lead of leads) {
+        const row = this.tables.db[lead] as string;
+        for (let t = 0; t < row.length; t++) {
+          const c = row.charAt(t);
+          const key = lead * 256 + 0x40 + t;
+          if (c === '\uffff' || skip.has(key) || map.has(c)) continue;
+          map.set(c, key);
+        }
+      }
+      for (const key of Object.keys(this.tables.dbx).map(Number).sort((a, b) => a - b)) {
+        const c = String.fromCodePoint(this.tables.dbx[key] as number);
+        if (!skip.has(key) && !map.has(c)) map.set(c, key);
+      }
+      this.pairs = map;
+    }
+    const hit = this.pairs.get(ch);
+    if (hit !== undefined) return hit;
+    const other = INPUT_VARIANTS[ch];
+    return other === undefined ? undefined : this.pairs.get(other);
   }
 
   /**

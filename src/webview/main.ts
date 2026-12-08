@@ -4,6 +4,7 @@ import { classifyKey, keyName, type Keymap } from '../shared/keymap';
 import { doubleClickRange, fieldRanges, hotspotAt, tripleClickRange, urlAt } from '../shared/screenText';
 import { SETTINGS_DEFAULTS, effectiveKeymap } from '../shared/settings';
 import { ModifierTap, isBareModifier, isPassThrough, toKeyEventInfo, zoomActionFor } from './keyboard';
+import { ImeInput, isImeKey } from './ime';
 import { startsDrag } from './clickDrag';
 import { ConnectionOverlay } from './connectionOverlay';
 import { FindBar } from './findBar';
@@ -38,9 +39,44 @@ const findBar = new FindBar(terminal, {
     if (m) renderer.selectRange(m.row, m.col, m.col + m.length - 1);
   },
   clear: () => renderer.setFindMatches([], ''),
-  focusScreen: () => terminal.focus(),
+  focusScreen: () => focusTerminal(),
 });
 let config: TerminalConfig = { settings: SETTINGS_DEFAULTS, keyOverlay: false, host: 'vscode' };
+
+// A double-byte session composes Japanese, Korean and Chinese text through the system's input
+// method, which needs a text element under the keyboard focus (see ime.ts). Made when the
+// session's settings say double-byte; a single-byte session keeps the focus on the terminal.
+let ime: ImeInput | undefined;
+/** Where the cursor is, for the input method's text element. */
+let screenCursor: { row: number; col: number } | undefined;
+function syncIme(): void {
+  if (!config.settings.dbcs || ime) return;
+  ime = new ImeInput({
+    parent: viewport,
+    cursorBox: () => {
+      if (!screenCursor) return undefined;
+      const box = renderer.cellBox(screenCursor.row, screenCursor.col);
+      const c = canvas.getBoundingClientRect();
+      const v = viewport.getBoundingClientRect();
+      return { left: box.left + c.left - v.left + viewport.scrollLeft, top: box.top + c.top - v.top + viewport.scrollTop, width: box.width, height: box.height };
+    },
+    font: () => renderer.cssFont(),
+    secret: () => cursorInHiddenField,
+    commit: (text) => {
+      if (overlay.visible) return;
+      awaitingScreen = true;
+      post({ type: 'text', text });
+    },
+  });
+  // A click on the screen gives the focus to the terminal element: it belongs to the text element.
+  terminal.addEventListener('focus', () => ime?.focus());
+  if (document.activeElement === terminal) ime.focus();
+}
+/** The keyboard focus goes to the screen: to the input method's text element in a double-byte session. */
+function focusTerminal(): void {
+  if (ime) ime.focus();
+  else terminal.focus();
+}
 let oia: OiaState = DEFAULT_OIA;
 let status: ConnectionStatus = 'idle';
 let statusDetail = '';
@@ -245,6 +281,8 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
       cursorInHiddenField = snapshotCursorHidden(msg.screen);
       awaitingScreen = false;
       renderer.setScreen(msg.screen);
+      screenCursor = msg.screen.cursor;
+      ime?.place();
       findBar.refresh();
       renderOia();
       break;
@@ -256,6 +294,7 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
     case 'config':
       config = msg.config;
       applyConfig();
+      syncIme();
       break;
     case 'status':
       if (msg.status === 'connected' && status !== 'connected' && config.settings.dbcs) showBetaNote();
@@ -276,7 +315,7 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
       copySelection();
       break;
     case 'focus':
-      terminal.focus();
+      focusTerminal();
       break;
     case 'find':
       openFind();
@@ -288,7 +327,7 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
 // terminal, so typing works at once instead of after a click; the find bar's box keeps it
 // when it had it (or was just opened from the Command Palette).
 window.addEventListener('focus', () => {
-  if (!findBar.contains(document.activeElement)) terminal.focus();
+  if (!findBar.contains(document.activeElement)) focusTerminal();
 });
 
 /**
@@ -311,6 +350,7 @@ function fitToViewport(): void {
   if (box.w === lastBox.w && box.h === lastBox.h) return;
   lastBox = box;
   renderer.resize(box.w, box.h);
+  ime?.place();
 }
 new ResizeObserver(() => {
   // Several observations per frame (a side panel animating open) collapse into one layout.
@@ -406,6 +446,11 @@ window.addEventListener(
   'keydown',
   (e) => {
     const info = toKeyEventInfo(e);
+    // A key the input method is taking (a composition is running, or it starts one) is not the terminal's.
+    if (ime && e.target === ime.element && isImeKey(e)) {
+      modifierTap.cancel();
+      return;
+    }
     // Any other key while a modifier is down makes it a chord (Ctrl+V), not a tap.
     if (!e.repeat) modifierTap.key(info.code);
     // Keys typed in the find bar belong to it: its own keys and the clipboard keys are
@@ -691,14 +736,14 @@ canvas.addEventListener('mousedown', (e) => {
   // Scroll bars first, then pointer events the host programmed, then the ordinary click.
   const p0 = canvasPoint(e);
   if (e.button === 0 && renderer.scrollBarAt(p0.x, p0.y) === undefined && hostMouseEvent(e, 'down')) {
-    terminal.focus();
+    focusTerminal();
     return;
   }
   if (e.button !== 0) {
     hostMouseEvent(e, 'down');
     return;
   }
-  terminal.focus();
+  focusTerminal();
   const p = canvasPoint(e);
   const target = renderer.scrollBarAt(p.x, p.y);
   if (target) {
@@ -782,6 +827,8 @@ window.addEventListener('mouseup', (e) => {
   if (handleHotspot(cell)) return;
   // A plain click moves the cursor.
   renderer.setCursor(cell.row, cell.col);
+  screenCursor = cell;
+  ime?.place();
   renderer.setRuleCell(cell.row, cell.col);
   renderOia();
   post({ type: 'click', row: cell.row, col: cell.col });
@@ -903,7 +950,7 @@ function showContextMenu(x: number, y: number): void {
     b.addEventListener('click', () => {
       hideContextMenu();
       // Focus first: Find moves the keyboard on to its box.
-      terminal.focus();
+      focusTerminal();
       run();
     });
     contextMenu.append(b);
@@ -935,6 +982,6 @@ document.addEventListener(
 );
 window.addEventListener('blur', hideContextMenu);
 
-terminal.focus();
+focusTerminal();
 renderOia();
 post({ type: 'ready' });

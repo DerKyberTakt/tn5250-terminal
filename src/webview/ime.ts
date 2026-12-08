@@ -1,0 +1,135 @@
+/**
+ * Input method editor (IME) for a double-byte session: Japanese, Korean and Chinese text is
+ * composed by the operating system before it reaches a program, and the system composes only
+ * into an element that takes text. The terminal draws on a canvas, so a double-byte session
+ * keeps a text area of one character position at the cursor: invisible until a composition
+ * starts, it then shows the text being composed where it will be typed, and hands the
+ * committed text to the terminal. Keys the input method does not take are the terminal's as
+ * always; a single-byte session has no such element and nothing changes for it.
+ */
+
+export interface ImeBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface ImeHost {
+  /** The element the text area lives in; positions are relative to it. */
+  parent: HTMLElement;
+  /** The cursor's character position in `parent`, in CSS pixels; undefined while there is no screen. */
+  cursorBox(): ImeBox | undefined;
+  /** The CSS font of the screen text at its current size. */
+  font(): string;
+  /** Committed text: typed at the cursor. */
+  commit(text: string): void;
+  /** The cursor is in a field that does not show what is typed (a password): the text being composed is not shown either. */
+  secret(): boolean;
+}
+
+/** The keys that switch an input method on, off or between its modes (Japanese, Korean and Chinese keyboards). */
+const IME_MODE_KEYS = new Set([
+  'Convert',
+  'NonConvert',
+  'KanaMode',
+  'KanjiMode',
+  'Hiragana',
+  'Katakana',
+  'HiraganaKatakana',
+  'Zenkaku',
+  'Hankaku',
+  'ZenkakuHankaku',
+  'Alphanumeric',
+  'Romaji',
+  'Eisu',
+  'HangulMode',
+  'HanjaMode',
+  'JunjaMode',
+  'ModeChange',
+  'Compose',
+  'AllCandidates',
+  'PreviousCandidate',
+  'CodeInput',
+  'FinalMode',
+]);
+
+/** A key press the input method is handling or that belongs to it: the terminal must leave it alone. */
+export function isImeKey(e: { isComposing?: boolean; key: string; keyCode?: number }): boolean {
+  return e.isComposing === true || e.key === 'Process' || e.keyCode === 229 || IME_MODE_KEYS.has(e.key);
+}
+
+export class ImeInput {
+  readonly element: HTMLTextAreaElement;
+  private composing = false;
+
+  constructor(private readonly host: ImeHost) {
+    const el = document.createElement('textarea');
+    el.id = 'ime-input';
+    el.rows = 1;
+    el.wrap = 'off';
+    el.setAttribute('aria-label', 'Terminal input');
+    el.setAttribute('autocapitalize', 'off');
+    el.setAttribute('autocomplete', 'off');
+    el.setAttribute('autocorrect', 'off');
+    el.spellcheck = false;
+    this.element = el;
+    host.parent.append(el);
+    el.addEventListener('compositionstart', () => {
+      this.composing = true;
+      el.classList.add('composing');
+      el.classList.toggle('secret', host.secret());
+      this.place();
+    });
+    el.addEventListener('compositionupdate', () => this.grow());
+    el.addEventListener('compositionend', (e) => {
+      this.composing = false;
+      el.classList.remove('composing');
+      const text = e.data || el.value;
+      el.value = '';
+      this.place();
+      if (text) host.commit(text);
+    });
+    // Text that arrives with no composition: a full-width character an input method types
+    // straight through, or the system's emoji panel.
+    el.addEventListener('input', (e) => {
+      if (this.composing || (e as InputEvent).isComposing) {
+        this.grow();
+        return;
+      }
+      const text = el.value;
+      el.value = '';
+      if (text) host.commit(text);
+    });
+  }
+
+  get isComposing(): boolean {
+    return this.composing;
+  }
+
+  focus(): void {
+    this.element.focus({ preventScroll: true });
+  }
+
+  /** Puts the text area on the cursor's position; while a composition runs it stays where it began. */
+  place(): void {
+    if (this.composing && this.element.value !== '') return;
+    const box = this.host.cursorBox();
+    if (!box) return;
+    const el = this.element;
+    el.style.left = `${box.left}px`;
+    el.style.top = `${box.top}px`;
+    el.style.height = `${box.height}px`;
+    el.style.lineHeight = `${box.height}px`;
+    el.style.font = this.host.font();
+    el.style.width = `${Math.max(box.width, 2)}px`;
+    el.dataset.cell = String(box.width);
+  }
+
+  /** Wide enough for the text being composed: two positions a character. */
+  private grow(): void {
+    const el = this.element;
+    const cell = Number(el.dataset.cell) || 10;
+    el.style.width = `${Math.max(2, Array.from(el.value).length * 2 + 1) * cell}px`;
+  }
+}

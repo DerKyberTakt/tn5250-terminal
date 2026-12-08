@@ -1,5 +1,6 @@
 import type { CodePage } from './codepage';
-import { CELL_NARROW } from './dbcs';
+import { SO } from './dbcs';
+import { DbcsField, bracketedEmpty, dbcsModeOf, dbcsPair, dbcsSingle, type DbcsEdit } from './dbcsEdit';
 import { AID_ROLL_DOWN, AID_ROLL_LEFT, AID_ROLL_RIGHT, AID_ROLL_UP, type DataStreamProcessor } from './datastream';
 import { FLAG_ATN, FLAG_SRQ, FLAG_TRQ, OP_NOOP, OP_PUT_GET } from './gds';
 import type { Field, Screen } from './screen';
@@ -78,8 +79,11 @@ export const OPERATOR_ERRORS: Record<string, string> = {
   '0019': 'Dup or Field Mark not allowed in this field',
   '0020': 'Field exit required to leave this field',
   '0026': 'Field minus requires a numeric last digit',
-  // Double-byte beta: not an IBM code.
-  DBCS: 'Double-byte typing is not in the beta yet',
+  '0060': 'Alphanumeric character not allowed in a double-byte field',
+  '0061': 'Double-byte character not allowed in this field',
+  // Not IBM codes.
+  DBCS: 'The double-byte data in this field is not well formed',
+  NOCHAR: 'Character is not in the host code page',
 };
 
 /** Keys the host accepts while the keyboard is locked: they interrupt whatever the host is doing. */
@@ -200,8 +204,8 @@ export class Keyboard {
         break;
       }
     }
-    // The double-byte beta's refusal stays on show: it says why the paste stopped.
-    if (!this.state.errorMessage.startsWith('DBCS ')) this.clearError();
+    // A character the field or the code page does not take stays on show: it says why the paste stopped.
+    if (!/^(0060|0061|DBCS|NOCHAR) /.test(this.state.errorMessage)) this.clearError();
     if (!opt.moveCursorToEnd) {
       this.state.cursorPastEnd = false;
       this.state.autoAdvanced = false;
@@ -564,7 +568,14 @@ export class Keyboard {
       this.enterSelection(st.sel, idx);
       return;
     }
-    this.screen.cursor = st.start;
+    this.screen.cursor = st.field ? this.fieldHome(st.field) : st.start;
+  }
+
+  /** The first position of a field that takes a character: after the SO of a field the host bracketed. */
+  private fieldHome(f: Field): number {
+    const kind = f.dbcsKind;
+    const bracketed = this.screen.dbcs !== undefined && (kind === 'only' || kind === 'either') && f.length >= 4 && this.screen.buffer[f.start] === SO;
+    return bracketed ? f.start + 1 : f.start;
   }
 
   /**
@@ -621,13 +632,13 @@ export class Keyboard {
       this.error('0005');
       return;
     }
-    this.screen.cursor = edit.cells[0]!;
+    this.screen.cursor = this.fieldHome(edit.set[0]!);
   }
 
   private backtab(): void {
     const f = this.currentField();
-    if (f && this.screen.cursor > f.start) {
-      this.screen.cursor = f.start;
+    if (f && this.screen.cursor > this.fieldHome(f)) {
+      this.screen.cursor = this.fieldHome(f);
       return;
     }
     this.moveToField(this.prevField(this.screen.cursor), true);
@@ -806,15 +817,9 @@ export class Keyboard {
       this.error('0020');
       return;
     }
-    if (this.dbcsBlocks(f, set)) return;
+    if (s.dbcs && this.typeDbcs(edit, ch)) return;
     if (!this.validChar(f, ch)) return;
     const text = f.monocase ? ch.toUpperCase() : ch;
-    // Double-byte beta: a character the single-byte page does not hold (a kanji, a full-width
-    // kana) is refused. Written as the substitute it would reach the host as "?" in the data.
-    if (s.dbcsView() && !this.codePage.has(text)) {
-      this.error('DBCS');
-      return;
-    }
     const byte = this.codePage.encode(text);
     const cursor = s.cursor;
     this.state.autoAdvanced = false;
@@ -834,6 +839,11 @@ export class Keyboard {
       return;
     }
     this.reflow(set, cells);
+    this.fieldFilled(f, cells);
+  }
+
+  /** The last position of a field was typed: the cursor waits there, Enter goes, or the next field is taken. */
+  private fieldFilled(f: Field, cells: number[]): void {
     if (f.fieldExitRequired) {
       // Shown on the last cell, logically past it: Field Exit keeps this character. A field
       // that is also Auto Enter (DDS CHECK(FE) with CHECK(ER)) sends its Enter from that
@@ -850,22 +860,88 @@ export class Keyboard {
     this.moveToField(next);
   }
 
-  /**
-   * Double-byte beta: typing is single-byte only. A double-byte-only or graphic field, a cursor
-   * on a double-byte character or on a shift (SO, SI) cell, and insert mode in a field that holds
-   * any of them are refused with the keyboard error state; single-byte typing elsewhere works as it does
-   * without the beta.
-   */
-  private dbcsBlocks(f: Field, set: Field[]): boolean {
+  // ---- double-byte fields -------------------------------------------------
+
+  /** The field under an edit as double-byte characters, when its positions hold double-byte data now. */
+  private dbcsField(edit: { f: Field; cells: number[] }): DbcsField | undefined {
     const s = this.screen;
-    const view = s.dbcsView();
-    if (!view) return false;
-    let blocked = f.dbcsKind === 'only' || f.dbcsKind === 'graphic' || view.kinds[s.cursor] !== CELL_NARROW;
-    if (!blocked && this.state.insert) {
-      blocked = s.cellsOf(set).some((a) => view.kinds[a] !== CELL_NARROW);
+    const kind = edit.f.dbcsKind;
+    if (!s.dbcs || !kind) return undefined;
+    const bytes = edit.cells.map((a) => s.buffer[a] as number);
+    const mode = dbcsModeOf(kind, bytes);
+    return mode ? new DbcsField(mode, bytes) : undefined;
+  }
+
+  /**
+   * Puts the outcome of a double-byte edit into the buffer; a refusal becomes the operator
+   * error. An either field left with no character is an undecided field again: all nulls.
+   */
+  private dbcsApply(edit: { f: Field; set: Field[]; cells: number[] }, r: DbcsEdit): boolean {
+    if (!r.ok) {
+      this.error(r.error === 'room' ? '0012' : r.error === 'type' ? '0060' : 'DBCS');
+      return false;
     }
-    if (blocked) this.error('DBCS');
-    return blocked;
+    const s = this.screen;
+    const { cells } = edit;
+    const n = cells.length;
+    const emptied = edit.f.dbcsKind === 'either' && r.bytes[0] === SO && r.bytes.subarray(1, n - 1).every((x) => x === 0);
+    cells.forEach((a, i) => (s.buffer[a] = emptied ? 0 : (r.bytes[i] as number)));
+    s.cursor = cells[emptied ? 0 : r.cursor]!;
+    this.setMdt(edit.set);
+    return true;
+  }
+
+  /**
+   * Types a character where double-byte rules decide. True: done, or refused with the
+   * operator error. False: an ordinary single-byte character for an ordinary position, the
+   * caller types it as on any host.
+   */
+  private typeDbcs(edit: { f: Field; set: Field[]; cells: number[]; idx: number }, ch: string): boolean {
+    const s = this.screen;
+    const dbcs = s.dbcs;
+    if (!dbcs) return false;
+    const { f, cells } = edit;
+    const kind = f.dbcsKind;
+    let bytes = cells.map((a) => s.buffer[a] as number);
+    let mode = dbcsModeOf(kind, bytes);
+    const text = f.monocase ? ch.toUpperCase() : ch;
+    const single = this.codePage.has(text);
+    // The space bar in a position that takes only double-byte characters gives the double-byte blank.
+    const pairsOnly = mode === 'pairs' || mode === 'bracketed';
+    const pair = pairsOnly && ch === ' ' ? 0x4040 : single ? undefined : dbcs.encodePair(ch);
+    if (pair === undefined) {
+      if (!single) {
+        this.error('NOCHAR');
+        return true;
+      }
+      if (mode === undefined) return false;
+      if (pairsOnly) {
+        this.error('0060');
+        return true;
+      }
+      if (!this.validChar(f, ch)) return true;
+    } else if (mode === undefined) {
+      if (kind === 'either') {
+        // Becomes a double-byte field with the first character, while it is empty.
+        if (cells.length < 4 || bytes.some((x) => x !== 0x00 && x !== 0x40)) {
+          this.error('0061');
+          return true;
+        }
+        bytes = Array.from(bracketedEmpty(cells.length));
+        mode = 'bracketed';
+      } else if (kind === 'open' || kind === 'other') {
+        mode = 'mixed';
+      } else {
+        this.error('0061');
+        return true;
+      }
+    }
+    const item = pair === undefined ? dbcsSingle(this.codePage.encode(text)) : dbcsPair(pair >> 8, pair & 0xff);
+    const r = new DbcsField(mode as NonNullable<typeof mode>, bytes).type(Math.max(0, edit.idx), item, this.state.insert);
+    this.state.autoAdvanced = false;
+    if (!this.dbcsApply(edit, r)) return true;
+    if (r.ok && r.full) this.fieldFilled(f, cells);
+    return true;
   }
 
   /** End of Field: the cursor goes just after the last typed character of the field (set). */
@@ -877,6 +953,11 @@ export class Keyboard {
       return;
     }
     const { cells } = edit;
+    const d = this.dbcsField(edit);
+    if (d) {
+      s.cursor = cells[Math.min(d.end(), cells.length - 1)]!;
+      return;
+    }
     let end = cells.length;
     while (end > 0 && (s.buffer[cells[end - 1]!] === EBCDIC_NULL || s.buffer[cells[end - 1]!] === EBCDIC_BLANK)) end -= 1;
     if (end >= cells.length) {
@@ -933,7 +1014,24 @@ export class Keyboard {
     }
     // Pasted text that exactly filled the previous field already moved here by itself;
     // the paste's own Field Exit must not wipe this field.
-    if (kind === 'fieldExit' && this.autoAdvanced && s.cursor === f.start) return;
+    if (kind === 'fieldExit' && this.autoAdvanced && s.cursor === this.fieldHome(f)) return;
+    // A field that holds double-byte data: erased from the cursor on by characters, shift bytes kept in order.
+    const dEdit = this.editSet();
+    const d = dEdit ? this.dbcsField(dEdit) : undefined;
+    if (d && dEdit) {
+      if (kind === 'fieldMinus') {
+        this.error('0016');
+        return;
+      }
+      if (!this.pastEnd && !this.dbcsApply(dEdit, d.truncate(Math.max(0, dEdit.idx)))) return;
+      this.setMdt(dEdit.set);
+      if (dEdit.f.autoEnter) {
+        this.sendAid(AID_AUTO_ENTER);
+        return;
+      }
+      this.moveToField(this.nextField(dEdit.cells[dEdit.cells.length - 1]!));
+      return;
+    }
     // A continued entry field set: nulled from the cursor to the end of the last segment,
     // then on to the field after the set (Field Minus is not valid there).
     if (f.continued) {
@@ -1003,8 +1101,13 @@ export class Keyboard {
     const s = this.screen;
     const edit = this.editSet();
     if (!edit) return;
-    const { f, set, cells, idx } = edit;
-    if (this.dbcsBlocks(f, set)) return;
+    const { set, cells, idx } = edit;
+    const d = this.dbcsField(edit);
+    if (d) {
+      const r = d.backspace(this.pastEnd ? cells.length : Math.max(0, idx));
+      if (r) this.dbcsApply(edit, r);
+      return;
+    }
     // Past the end of a full field the cursor is after the last character: Backspace
     // removes that character (PC style, like everywhere else in the field).
     if (this.pastEnd) {
@@ -1027,7 +1130,11 @@ export class Keyboard {
       this.error('0005');
       return;
     }
-    if (this.dbcsBlocks(edit.f, edit.set)) return;
+    const d = this.dbcsField(edit);
+    if (d) {
+      this.dbcsApply(edit, d.delete(Math.max(0, edit.idx)));
+      return;
+    }
     this.shiftLeft(edit.cells, edit.idx);
     this.setMdt(edit.set);
     this.reflow(edit.set, edit.cells);
@@ -1042,6 +1149,12 @@ export class Keyboard {
       return;
     }
     const { set, cells, idx } = edit;
+    // In double-byte data a word is a character.
+    const d = this.dbcsField(edit);
+    if (d) {
+      this.dbcsApply(edit, d.delete(Math.max(0, idx)));
+      return;
+    }
     const blank = (i: number): boolean => s.buffer[cells[i]!] === EBCDIC_NULL || s.buffer[cells[i]!] === EBCDIC_BLANK;
     let end = idx;
     while (end < cells.length && !blank(end)) end += 1;
@@ -1059,6 +1172,11 @@ export class Keyboard {
       this.error('0005');
       return;
     }
+    const d = this.dbcsField(edit);
+    if (d) {
+      if (this.dbcsApply(edit, d.truncate(0))) this.screen.cursor = this.fieldHome(edit.set[0]!);
+      return;
+    }
     this.fillCells(edit.cells, 0, EBCDIC_NULL);
     this.setMdt(edit.set);
     this.screen.cursor = edit.cells[0]!;
@@ -1070,6 +1188,11 @@ export class Keyboard {
       this.error('0005');
       return;
     }
+    const d = this.dbcsField(edit);
+    if (d) {
+      if (!this.pastEnd) this.dbcsApply(edit, d.truncate(Math.max(0, edit.idx)));
+      return;
+    }
     this.fillCells(edit.cells, this.pastEnd ? edit.idx + 1 : edit.idx, EBCDIC_NULL);
     this.setMdt(edit.set);
     this.reflow(edit.set, edit.cells);
@@ -1077,7 +1200,9 @@ export class Keyboard {
 
   private eraseInput(): void {
     for (const f of this.inputFields()) {
-      this.screen.buffer.fill(EBCDIC_NULL, f.start, f.end);
+      // The SO and SI the host put around a DBCS-only field are not input: they stay.
+      const keep = this.fieldHome(f) - f.start;
+      this.screen.buffer.fill(EBCDIC_NULL, f.start + keep, f.end - keep);
       f.mdt = false;
     }
     this.moveToField(this.firstField());

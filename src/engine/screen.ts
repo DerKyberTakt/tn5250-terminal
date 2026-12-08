@@ -1,6 +1,7 @@
 import { ATTR_NORMAL, isAttribute } from './attributes';
 import type { CodePage } from './codepage';
-import { CELL_CONTINUATION, CELL_NARROW, type DbcsDecoder, type DbcsView } from './dbcs';
+import { CELL_CONTINUATION, CELL_NARROW, SO, type DbcsDecoder, type DbcsView } from './dbcs';
+import { GridBuffer } from './grid';
 import { choiceAt, isPushButtons, isSingleChoice, type GuiSelection } from './selection';
 import type { ScreenSnapshot } from '../shared/protocol';
 
@@ -250,6 +251,8 @@ export class Screen {
   windows: GuiWindow[] = [];
   /** Scroll bars defined by the host, in screen order. */
   scrollBars: GuiScrollBar[] = [];
+  /** Grid lines of a double-byte display: they stay until the host clears them or the screen. */
+  readonly grid = new GridBuffer();
   /** Selection fields (menu bars, choice fields, push buttons) defined by the host, in screen order. */
   selections: GuiSelection[] = [];
   /** 0-based row used for error messages (Write Error Code). */
@@ -269,12 +272,14 @@ export class Screen {
     this.windows = [];
     this.scrollBars = [];
     this.selections = [];
+    this.grid.resize(rows, cols);
     this.cursor = 0;
     this.errorRow = rows - 1;
   }
 
   clear(): void {
     this.buffer.fill(0);
+    this.grid.clear();
     this.fields = [];
     this.windows = [];
     this.scrollBars = [];
@@ -452,7 +457,9 @@ export class Screen {
     if (!this.dbcs) return undefined;
     const graphic = new Uint8Array(this.size);
     for (const f of this.fields) {
-      if (f.dbcsKind === 'graphic') graphic.fill(1, f.start, Math.min(f.end, this.size));
+      // A DBCS-only field the host did not bracket with SO and SI holds pairs like a graphic one.
+      const pairs = f.dbcsKind === 'graphic' || (f.dbcsKind === 'only' && this.buffer[f.start] !== SO);
+      if (pairs) graphic.fill(1, f.start, Math.min(f.end, this.size));
     }
     return this.dbcs.read(this.buffer, this.cols, graphic, this.hiddenCells());
   }
@@ -544,6 +551,7 @@ export class Screen {
           separator: s.separator && s.separator.row >= 0 ? s.separator : undefined,
         })),
       },
+      grid: this.grid.empty ? undefined : this.grid.runs(),
     };
   }
 
