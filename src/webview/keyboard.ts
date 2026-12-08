@@ -18,9 +18,9 @@ export function isBareModifier(k: KeyEventInfo): boolean {
 }
 
 /**
- * A modifier key the keyboard map binds on its own (ACS: Right Ctrl = Enter, Left Ctrl =
+ * A modifier key the keyboard map binds on its own (ACS: Right Ctrl = New Line, Left Ctrl =
  * Reset) acts when it is released, and only when nothing else happened while it was down.
- * Acting on the press sent Enter ahead of every Right Ctrl+V and Reset ahead of every
+ * Acting on the press moved the cursor ahead of every Right Ctrl+V and Reset ahead of every
  * Left Ctrl+C, and Reset on every AltGr character (Windows reports AltGr as Left Ctrl
  * and Right Alt).
  */

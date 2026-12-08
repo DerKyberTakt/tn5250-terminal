@@ -35,7 +35,7 @@ describe('keyName', () => {
 describe('ACS keymap', () => {
   it('resolves the core 5250 functions', () => {
     expect(resolveAction(k('Enter'), ACS_KEYMAP)).toBe('enter');
-    expect(resolveAction(k('Control', 'ControlRight', { ctrl: true }), ACS_KEYMAP)).toBe('enter');
+    expect(resolveAction(k('Control', 'ControlRight', { ctrl: true }), ACS_KEYMAP)).toBe('newline');
     expect(resolveAction(k('Control', 'ControlLeft', { ctrl: true }), ACS_KEYMAP)).toBe('reset');
     expect(resolveAction(k('Enter', 'NumpadEnter'), ACS_KEYMAP)).toBe('fieldExit');
     expect(resolveAction(k('Enter', 'Enter', { shift: true }), ACS_KEYMAP)).toBe('fieldExit');

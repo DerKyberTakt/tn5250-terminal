@@ -8,7 +8,7 @@ const MODIFIERS = new Set(['Control', 'Shift', 'Alt', 'Meta']);
  *
  * A chord is taken on the keydown of its non-modifier key (Ctrl+Shift+E), so held
  * modifiers never end the capture early. A modifier on its own is taken on its keyup,
- * provided nothing else was pressed while it was down (Right Ctrl = Enter, Left Ctrl =
+ * provided nothing else was pressed while it was down (Right Ctrl = New Line, Left Ctrl =
  * Reset). Two modifiers pressed and released together assign nothing.
  */
 export class KeyCapture {

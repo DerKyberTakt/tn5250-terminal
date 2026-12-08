@@ -46,7 +46,7 @@ describe('visual keyboard', () => {
 
   it('knows the primary ACS key of a function, not its aliases', () => {
     expect(primaryAcsKey('pf13')).toBe('Shift+F1');
-    expect(primaryAcsKey('enter')).toBe('Enter'); // ControlRight is the alias
+    expect(primaryAcsKey('enter')).toBe('Enter'); // the only key ACS gives it
     expect(primaryAcsKey('reset')).toBe('ControlLeft');
   });
 
@@ -87,7 +87,7 @@ describe('visual keyboard', () => {
     expect(nameUsesCode('Ctrl+1', 'Digit1')).toBe(true);
     expect(nameUsesCode('NumpadAdd', 'NumpadAdd')).toBe(true);
     expect(nameUsesCode('Enter', 'NumpadEnter')).toBe(false);
-    expect(bindingsForCode(ACS_KEYMAP, 'ControlRight')).toContain('ControlRight → enter');
+    expect(bindingsForCode(ACS_KEYMAP, 'ControlRight')).toContain('ControlRight → newline');
     expect(bindingsForCode(ACS_KEYMAP, 'ControlRight')).toContain('Ctrl+C → copy');
     expect(bindingsForCode(ACS_KEYMAP, 'NumpadEnter')).toEqual(['NumpadEnter → fieldExit']);
     expect(bindingsForCode(ACS_KEYMAP, 'F3')).toContain('F3 → pf3');

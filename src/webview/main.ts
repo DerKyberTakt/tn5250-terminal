@@ -424,7 +424,7 @@ function extendKeyboardSelection(key: string): void {
 // terminal takes Alt+arrow chords, so the host must not see the Alt press and release
 // on their own (VS Code's menu bar would take the focus).
 //
-// A modifier key bound on its own (Right Ctrl = Enter, Left Ctrl = Reset) acts here, on its
+// A modifier key bound on its own (Right Ctrl = New Line, Left Ctrl = Reset) acts here, on its
 // release, when nothing else was pressed while it was down (see ModifierTap).
 const modifierTap = new ModifierTap();
 window.addEventListener(

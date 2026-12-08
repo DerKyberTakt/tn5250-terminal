@@ -15,7 +15,7 @@ const k = (key: string, code = key, mods: Partial<KeyEventInfo> = {}): KeyEventI
 });
 
 describe('isPassThrough', () => {
-  it('keeps a bound Control key for the terminal (Right Ctrl = Enter, Left Ctrl = Reset)', () => {
+  it('keeps a bound Control key for the terminal (Right Ctrl = New Line, Left Ctrl = Reset)', () => {
     expect(isPassThrough(k('Control', 'ControlRight', { ctrl: true }), ACS_KEYMAP)).toBe(false);
     expect(isPassThrough(k('Control', 'ControlLeft', { ctrl: true }), ACS_KEYMAP)).toBe(false);
   });

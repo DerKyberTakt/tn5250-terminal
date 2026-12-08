@@ -143,7 +143,8 @@ export function classifyKey(k: KeyEventInfo, keymap: Keymap): KeyResult {
 /** Keyboard layout modeled on IBM i Access Client Solutions defaults. */
 export const ACS_KEYMAP: Keymap = {
   Enter: 'enter',
-  ControlRight: 'enter',
+  // Checked in a running ACS on 2026-12-08 (Edit > Preferences > Keyboard): Control (Right) = New Line, Control (Left) = Reset.
+  ControlRight: 'newline',
   ControlLeft: 'reset',
   NumpadEnter: 'fieldExit',
   'Shift+Enter': 'fieldExit',
