@@ -126,10 +126,26 @@ export class ImeInput {
     el.dataset.cell = String(box.width);
   }
 
-  /** Wide enough for the text being composed: two positions a character. */
+  /** Wide enough for the text being composed, and one position more for the caret. */
   private grow(): void {
     const el = this.element;
     const cell = Number(el.dataset.cell) || 10;
-    el.style.width = `${Math.max(2, Array.from(el.value).length * 2 + 1) * cell}px`;
+    el.style.width = `${Math.max(2, composedCells(el.value) + 1) * cell}px`;
   }
+}
+
+/**
+ * The character positions text takes while it is composed: two for a full-width character
+ * (kana, ideographs, Hangul, full-width forms), one for the rest, half-width katakana and
+ * Latin letters among them. The box was two positions for every character, twice the width
+ * of half-width text.
+ */
+export function composedCells(text: string): number {
+  let n = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    const half = cp < 0x1100 || (cp > 0x115f && cp < 0x2e80) || (cp >= 0xff61 && cp <= 0xffdc) || (cp >= 0xffe8 && cp <= 0xffee);
+    n += half ? 1 : 2;
+  }
+  return n;
 }
