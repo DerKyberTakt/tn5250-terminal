@@ -649,6 +649,7 @@ export class Renderer {
     ctx.setTransform(window.devicePixelRatio || 1, 0, 0, window.devicePixelRatio || 1, 0, 0);
     this.drawBackground(w * this.scaleXValue + this.pad * 2 + this.gutter, h + this.pad * 2, enhanced);
     ctx.restore();
+    this.drawFieldBackgrounds(enhanced);
     if (enhanced) this.drawWindowFrames();
     this.drawSelections(enhanced);
 
@@ -708,9 +709,6 @@ export class Renderer {
       const reverseText = bg || this.theme.background;
       if (current.reverse) {
         ctx.fillStyle = fg;
-        if (fill > 0) ctx.fillRect(x, y, this.cellW * fill + 0.5, this.cellH);
-      } else if (bg && ch !== NULL) {
-        ctx.fillStyle = bg;
         if (fill > 0) ctx.fillRect(x, y, this.cellW * fill + 0.5, this.cellH);
       }
       // Enhanced mode replaces the underline of input fields with boxes; everything else
@@ -1055,6 +1053,43 @@ export class Renderer {
     ctx.textAlign = 'left';
     ctx.fillText(t.text, bx + padX, lineY, boxW - padX * 2);
     ctx.restore();
+  }
+
+  /**
+   * The background set beside a field's text, across the whole run its attribute covers,
+   * empty positions included, as a 5250 display shows it. One rectangle per run, drawn under
+   * everything else, so the active field tint, the Enhanced boxes and reverse image stay on
+   * top. Attribute positions keep the screen background. The cell loop draws no background.
+   */
+  private drawFieldBackgrounds(enhanced: boolean): void {
+    const s = this.screen;
+    const backgrounds = this.theme.backgrounds;
+    if (!s || !backgrounds) return;
+    const ctx = this.ctx;
+    const { rows, cols } = s;
+    let current = decodeAttribute(ATTR_NORMAL);
+    for (let row = 0; row < rows; row++) {
+      let runColor = '';
+      let runStart = 0;
+      for (let col = 0; col <= cols; col++) {
+        let color = '';
+        if (col < cols) {
+          const i = row * cols + col;
+          const attrByte = s.attrs[i] ?? 0;
+          if (isAttribute(attrByte)) current = decodeAttribute(attrByte);
+          else if (!current.reverse && !current.nondisplay && !(enhanced && (this.windowBorderMask[i] === 1 || this.selectionMask[i] === 1))) {
+            color = backgrounds[current.color] || '';
+          }
+        }
+        if (color === runColor) continue;
+        if (runColor) {
+          ctx.fillStyle = runColor;
+          ctx.fillRect(this.x(runStart), this.y(row), this.x(col) - this.x(runStart) + 0.5, this.cellH);
+        }
+        runColor = color;
+        runStart = col;
+      }
+    }
   }
 
   private drawBackground(w: number, h: number, enhanced: boolean): void {
