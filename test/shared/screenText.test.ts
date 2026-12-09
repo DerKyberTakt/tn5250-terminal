@@ -148,7 +148,7 @@ describe('doubleClickRange', () => {
     expect(quotedSpans(text)).toEqual([]);
     expect(pick(text, 1)).toBe("don't");
     expect(pick("PARM('OPEN", 7)).toBe("PARM('OPEN");
-    expect(quotedSpans("TEXT('Kyle''s file') X('')")).toEqual([
+    expect(quotedSpans("TEXT('Anna''s file') X('')")).toEqual([
       { open: 5, close: 18 },
       { open: 23, close: 24 },
     ]);
