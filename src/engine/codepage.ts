@@ -1,4 +1,7 @@
-import { CODEPAGE_TABLES } from './codepages.generated';
+import { CODEPAGE_TABLES as BASE_TABLES } from './codepages.generated';
+import { TIER1_DECODE_ONLY, TIER1_TABLES } from './codepages.tier1.generated';
+
+const CODEPAGE_TABLES: Record<number, string> = { ...BASE_TABLES, ...TIER1_TABLES };
 
 /** EBCDIC single-byte code page: byte <-> Unicode character. */
 /** What a byte that is not a printable character shows as (hollow box, as on ACS). */
@@ -11,9 +14,11 @@ export class CodePage {
     readonly ccsid: number,
     private readonly table: string,
   ) {
+    const decodeOnly = new Set(TIER1_DECODE_ONLY[ccsid] ?? []);
     for (let b = 255; b >= 0; b--) {
-      // Iterate downward so that lower byte values win when a character maps twice.
-      this.encodeMap.set(table.charAt(b), b);
+      // Iterate downward so that lower byte values win when a character maps twice; a byte
+      // that is only a second place of a character is never where it encodes to.
+      if (!decodeOnly.has(b)) this.encodeMap.set(table.charAt(b), b);
     }
   }
 
@@ -28,6 +33,12 @@ export class CodePage {
       cache.set(ccsid, cp);
     }
     return cp;
+  }
+
+  /** A page from a table the caller holds (the single-byte half of a double-byte page); not listed in supported(). */
+  static fromTable(ccsid: number, table: string): CodePage {
+    if (table.length !== 256) throw new RangeError(`code page ${ccsid}: a table has 256 characters`);
+    return new CodePage(ccsid, table);
   }
 
   static supported(): number[] {
@@ -45,6 +56,11 @@ export class CodePage {
     const ch = this.table.charAt(byte);
     const code = ch.charCodeAt(0);
     return code < 0x20 || (code >= 0x7f && code <= 0x9f) ? UNPRINTABLE : ch;
+  }
+
+  /** Whether the page holds the character. */
+  has(ch: string): boolean {
+    return this.encodeMap.has(ch);
   }
 
   /** Encodes one character; returns the substitute 0x6F ('?') when unmapped. */

@@ -243,7 +243,7 @@ describe('Keyboard editing', () => {
     h.session.press('home');
     h.session.type('12');
     expect(h.sent).toHaveLength(1);
-    expect(h.sent[0]?.data.slice(4, 6)).toBe('3f');
+    expect(h.sent[0]?.data.slice(4, 6)).toBe('f1');
   });
 
   it('cursor keys wrap around the screen and newline finds the next field', () => {
@@ -449,7 +449,7 @@ describe('Auto Enter (DDS CHECK(ER))', () => {
     h.host(AE_FIELDS);
     h.session.type('abcde');
     expect(h.sent).toHaveLength(1);
-    expect(h.sent[0]!.data.slice(4, 6)).toBe('3f'); // AID 0x3f Auto Enter
+    expect(h.sent[0]!.data.slice(4, 6)).toBe('f1'); // the Enter AID, as when Enter is pressed
   });
 
   it('with Field Exit Required waits for the Field Exit, as ACS does', () => {
@@ -461,7 +461,7 @@ describe('Auto Enter (DDS CHECK(ER))', () => {
     expect(text(h, 0)).toBe('abcde');
     h.session.press('fieldExit');
     expect(h.sent).toHaveLength(1);
-    expect(h.sent[0]!.data.slice(4, 6)).toBe('3f');
+    expect(h.sent[0]!.data.slice(4, 6)).toBe('f1');
     expect(text(h, 0)).toBe('abcde');
   });
 });

@@ -59,6 +59,34 @@ body {
   transform: translateY(0);
 }
 
+/* The note of the double-byte display (beta): at the bottom, over the screen, until it is
+   clicked or its time is up. */
+#beta-note {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  z-index: 3;
+  width: max-content;
+  max-width: min(640px, calc(100% - 28px));
+  padding: 8px 14px;
+  font: 500 13px/1.4 "Segoe UI", system-ui, sans-serif;
+  color: #fff;
+  background: rgb(20 20 20 / 90%);
+  border: 1px solid rgb(255 255 255 / 30%);
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 4px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+#beta-note.show {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, 0);
+}
+
 #screen {
   display: block;
   flex: none;
@@ -420,4 +448,36 @@ body.pointer-crosshair #screen {
   #connection-overlay.nudge .card {
     animation: none;
   }
+}
+
+/* Double-byte session: the text element the input method composes in, one character position at the cursor.
+   Invisible until a composition starts; then it shows the text being composed where it will be typed. */
+#ime-input {
+  position: absolute;
+  z-index: 5;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#ime-input.composing {
+  opacity: 1;
+  color: #fff;
+  caret-color: #fff;
+  background: #1c2433;
+  box-shadow: 0 0 0 1px #6a9cff;
+}
+
+/* In a field that hides its input the text being composed is hidden too. */
+#ime-input.composing.secret {
+  color: transparent;
 }

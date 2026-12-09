@@ -2,7 +2,7 @@
   "name": "tn5250-terminal",
   "displayName": "TN5250 Terminal for IBM i",
   "description": "5250 terminal emulator for IBM i (AS/400) that opens as a VS Code editor tab. Pure TypeScript TN5250 client, nothing else to install.",
-  "version": "0.2.11",
+  "version": "0.2.13",
   "publisher": "DerKyberTakt",
   "license": "MIT",
   "private": true,
@@ -813,7 +813,25 @@
             1147,
             1148,
             1149,
-            1153
+            1153,
+            290,
+            833,
+            836,
+            838,
+            1027,
+            1112,
+            1122,
+            1123,
+            1130,
+            1132,
+            1154,
+            1155,
+            1156,
+            1157,
+            1158,
+            1160,
+            1164,
+            28709
           ],
           "description": "TN5250: EBCDIC code page the host reads keystrokes with. Match the host's CCSID (QCCSID or the user profile), or passwords with characters such as ! @ # [ ] fail with CPF1120. Set it on the TN5250 Settings page."
         },
@@ -822,6 +840,29 @@
           "default": "",
           "type": "string",
           "description": "TN5250: KBDTYPE sent to the host with the workstation name (3-letter IBM keyboard type such as USB, AGB, UKB). Empty = the type IBM lists for the host code page. Set it on the TN5250 Settings page."
+        },
+        "tn5250.connection.dbcs": {
+          "scope": "application",
+          "default": false,
+          "type": "boolean",
+          "description": "TN5250: double-byte display (beta). Announces IBM-5555-C01 (24x80 only), sends the language and keyboard type, and draws double-byte characters (Japanese, Korean, Chinese) across two cells. Typing double-byte text is not in the beta yet. Not tested against a real system. Set it on the TN5250 Settings page."
+        },
+        "tn5250.connection.dbcsCodePage": {
+          "scope": "application",
+          "default": 930,
+          "type": "integer",
+          "enum": [
+            930,
+            939,
+            1399,
+            933,
+            1364,
+            935,
+            1388,
+            937,
+            1371
+          ],
+          "description": "TN5250: host code page of the double-byte language (beta): 930, 939, 1399 Japanese; 933, 1364 Korean; 935, 1388 Simplified Chinese; 937, 1371 Traditional Chinese. Used only when the double-byte display is on. Set it on the TN5250 Settings page."
         },
         "tn5250.connection.autoConnect": {
           "scope": "application",
@@ -864,6 +905,18 @@
           "default": "",
           "type": "string",
           "description": "TN5250: signon user. Set it on the TN5250 Settings page."
+        },
+        "tn5250.connection.kerberosSignon": {
+          "scope": "application",
+          "default": false,
+          "type": "boolean",
+          "description": "Sign on with the Kerberos ticket of the PC logon (IBMTICKET), as ACS \"Use Kerberos principal name, no prompting\". Set it on the TN5250 Settings page."
+        },
+        "tn5250.connection.kerberosDnsLookup": {
+          "scope": "application",
+          "default": false,
+          "type": "boolean",
+          "description": "Kerberos sign-on: when the host name as typed has no ticket, also try the target of its CNAME alias and the name its address resolves back to. Set it on the TN5250 Settings page."
         },
         "tn5250.display.cursorStyle": {
           "default": "block",
@@ -1370,6 +1423,11 @@
           "type": "boolean",
           "description": "TN5250: type-ahead. Set it on the TN5250 Settings page."
         },
+        "tn5250.behavior.enhancedInterface": {
+          "default": true,
+          "type": "boolean",
+          "description": "TN5250: enhanced interface (ENPTUI). Set it on the TN5250 Settings page."
+        },
         "tn5250.behavior.pcCommands": {
           "scope": "application",
           "default": "ask",
@@ -1381,6 +1439,11 @@
             "off"
           ],
           "description": "TN5250: PC commands from the host (STRPCCMD). links: open http(s) links without asking, ask for other commands; ask (default): confirm every command; all: run ANY command the host sends on this PC without asking (the host, or anyone who controls it, can then run anything here); off: show the host's fallback screen. Set it on the TN5250 Settings page."
+        },
+        "tn5250.display.subfileScrollBar": {
+          "default": false,
+          "type": "boolean",
+          "description": "TN5250: scroll bar on every subfile (More... / Bottom). Set it on the TN5250 Settings page."
         },
         "tn5250.behavior.alarm": {
           "default": true,
@@ -2227,7 +2290,7 @@
     "test:watch": "vitest",
     "check": "npm run typecheck && npm run lint && npm run test",
     "gen:keybindings": "node scripts/gen-keybindings.mjs",
-    "package": "npm run check && node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && node esbuild.mjs --production && node scripts/check-package.mjs && vsce package --no-dependencies",
+    "package": "npm run check && node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && node esbuild.mjs --production && node scripts/fetch-kerberos.mjs && node scripts/check-package.mjs && vsce package --no-dependencies",
     "vscode:prepublish": "node esbuild.mjs --production"
   },
   "devDependencies": {

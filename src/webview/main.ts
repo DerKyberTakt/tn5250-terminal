@@ -1,9 +1,10 @@
 import type { ConnectionStatus, HostToWebview, KeyEventInfo, OiaState, TerminalConfig, WebviewToHost } from '../shared/protocol';
 import { DEFAULT_OIA } from '../shared/protocol';
 import { classifyKey, keyName, type Keymap } from '../shared/keymap';
-import { doubleClickRange, fieldRanges, hotspotAt, urlAt } from '../shared/screenText';
+import { doubleClickRange, fieldRanges, hotspotAt, tripleClickRange, urlAt } from '../shared/screenText';
 import { SETTINGS_DEFAULTS, effectiveKeymap } from '../shared/settings';
-import { isBareModifier, isPassThrough, toKeyEventInfo, zoomActionFor } from './keyboard';
+import { ModifierTap, isBareModifier, isPassThrough, toKeyEventInfo, zoomActionFor } from './keyboard';
+import { ImeInput, isImeKey } from './ime';
 import { startsDrag } from './clickDrag';
 import { ConnectionOverlay } from './connectionOverlay';
 import { FindBar } from './findBar';
@@ -38,9 +39,44 @@ const findBar = new FindBar(terminal, {
     if (m) renderer.selectRange(m.row, m.col, m.col + m.length - 1);
   },
   clear: () => renderer.setFindMatches([], ''),
-  focusScreen: () => terminal.focus(),
+  focusScreen: () => focusTerminal(),
 });
 let config: TerminalConfig = { settings: SETTINGS_DEFAULTS, keyOverlay: false, host: 'vscode' };
+
+// A double-byte session composes Japanese, Korean and Chinese text through the system's input
+// method, which needs a text element under the keyboard focus (see ime.ts). Made when the
+// session's settings say double-byte; a single-byte session keeps the focus on the terminal.
+let ime: ImeInput | undefined;
+/** Where the cursor is, for the input method's text element. */
+let screenCursor: { row: number; col: number } | undefined;
+function syncIme(): void {
+  if (!config.settings.dbcs || ime) return;
+  ime = new ImeInput({
+    parent: viewport,
+    cursorBox: () => {
+      if (!screenCursor) return undefined;
+      const box = renderer.cellBox(screenCursor.row, screenCursor.col);
+      const c = canvas.getBoundingClientRect();
+      const v = viewport.getBoundingClientRect();
+      return { left: box.left + c.left - v.left + viewport.scrollLeft, top: box.top + c.top - v.top + viewport.scrollTop, width: box.width, height: box.height };
+    },
+    font: () => renderer.cssFont(),
+    secret: () => cursorInHiddenField,
+    commit: (text) => {
+      if (overlay.visible) return;
+      awaitingScreen = true;
+      post({ type: 'text', text });
+    },
+  });
+  // A click on the screen gives the focus to the terminal element: it belongs to the text element.
+  terminal.addEventListener('focus', () => ime?.focus());
+  if (document.activeElement === terminal) ime.focus();
+}
+/** The keyboard focus goes to the screen: to the input method's text element in a double-byte session. */
+function focusTerminal(): void {
+  if (ime) ime.focus();
+  else terminal.focus();
+}
 let oia: OiaState = DEFAULT_OIA;
 let status: ConnectionStatus = 'idle';
 let statusDetail = '';
@@ -181,6 +217,7 @@ function applyConfig(): void {
     autoFit: st.autoFit,
     fillWindow: st.fillWindow,
     screenOverflow: st.screenOverflow,
+    enhancedInterface: st.enhancedInterface,
     fontFamily: st.fontFamily,
     fontSize: st.fontSize,
     fontStyle: st.fontStyle,
@@ -204,6 +241,7 @@ function applyConfig(): void {
     watermarkOffsetY: st.watermarkOffsetY,
     underlineUrls: st.hotspotsUrl,
     keyButtons: st.hotspots3d || st.uiMode === 'enhanced',
+    subfileScrollBar: st.subfileScrollBar,
     demoMode: st.demoMode,
     demoLabel: st.demoLabel,
     demoColor: st.demoColor,
@@ -243,6 +281,8 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
       cursorInHiddenField = snapshotCursorHidden(msg.screen);
       awaitingScreen = false;
       renderer.setScreen(msg.screen);
+      screenCursor = msg.screen.cursor;
+      ime?.place();
       findBar.refresh();
       renderOia();
       break;
@@ -254,8 +294,10 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
     case 'config':
       config = msg.config;
       applyConfig();
+      syncIme();
       break;
     case 'status':
+      if (msg.status === 'connected' && status !== 'connected' && config.settings.dbcs) showBetaNote();
       status = msg.status;
       statusDetail = msg.detail;
       overlay.update(msg.status, msg.detail, msg.info);
@@ -273,7 +315,7 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
       copySelection();
       break;
     case 'focus':
-      terminal.focus();
+      focusTerminal();
       break;
     case 'find':
       openFind();
@@ -285,7 +327,7 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
 // terminal, so typing works at once instead of after a click; the find bar's box keeps it
 // when it had it (or was just opened from the Command Palette).
 window.addEventListener('focus', () => {
-  if (!findBar.contains(document.activeElement)) terminal.focus();
+  if (!findBar.contains(document.activeElement)) focusTerminal();
 });
 
 /**
@@ -308,6 +350,7 @@ function fitToViewport(): void {
   if (box.w === lastBox.w && box.h === lastBox.h) return;
   lastBox = box;
   renderer.resize(box.w, box.h);
+  ime?.place();
 }
 new ResizeObserver(() => {
   // Several observations per frame (a side panel animating open) collapse into one layout.
@@ -380,20 +423,36 @@ function extendKeyboardSelection(key: string): void {
 // spent leaving it — F10 had to be pressed twice. The same goes for a bare Alt: the
 // terminal takes Alt+arrow chords, so the host must not see the Alt press and release
 // on their own (VS Code's menu bar would take the focus).
+//
+// A modifier key bound on its own (Right Ctrl = New Line, Left Ctrl = Reset) acts here, on its
+// release, when nothing else was pressed while it was down (see ModifierTap).
+const modifierTap = new ModifierTap();
 window.addEventListener(
   'keyup',
   (e) => {
-    if (isPassThrough(toKeyEventInfo(e), keymap, config.host)) return;
+    const info = toKeyEventInfo(e);
+    const tapped = isBareModifier(info) && modifierTap.up(info.code);
+    if (isPassThrough(info, keymap, config.host)) return;
     e.preventDefault();
     e.stopPropagation();
+    if (tapped) terminalKey(info);
   },
   true,
 );
+for (const type of ['mousedown', 'wheel'] as const) window.addEventListener(type, () => modifierTap.cancel(), { capture: true, passive: true });
+window.addEventListener('blur', () => modifierTap.cancel());
 
 window.addEventListener(
   'keydown',
   (e) => {
     const info = toKeyEventInfo(e);
+    // A key the input method is taking (a composition is running, or it starts one) is not the terminal's.
+    if (ime && e.target === ime.element && isImeKey(e)) {
+      modifierTap.cancel();
+      return;
+    }
+    // Any other key while a modifier is down makes it a chord (Ctrl+V), not a tap.
+    if (!e.repeat) modifierTap.key(info.code);
     // Keys typed in the find bar belong to it: its own keys and the clipboard keys are
     // handled here, everything else does what it does in any text box.
     if (findBar.contains(e.target)) {
@@ -433,8 +492,12 @@ window.addEventListener(
     }
     e.preventDefault();
     e.stopPropagation();
-    // A held Control key auto-repeats: one Enter (Right Ctrl) or Reset, not a stream.
-    if (e.repeat && isBareModifier(info)) return;
+    // A modifier on its own acts when it is released (the keyup handler above). A held one
+    // auto-repeats: that changes nothing.
+    if (isBareModifier(info)) {
+      if (!e.repeat) modifierTap.down(info.code, otherModifierHeld(info));
+      return;
+    }
     const zoom = zoomActionFor(info);
     if (zoom) {
       const current = renderer.zoom;
@@ -444,44 +507,54 @@ window.addEventListener(
       logKey(`${keyName(info)}  -> zoom ${next.toFixed(2)}`);
       return;
     }
-    if (config.keyOverlay) post({ type: 'key', event: info });
-    const result = classifyKey(info, keymap);
-    // Copy, paste, find and the rule line are the terminal's own keys (the keymap decides
-    // which): they work while disconnected too.
-    if (result.kind === 'action' && (result.action === 'copy' || result.action === 'paste' || result.action === 'find' || result.action === 'rule')) {
-      logKey(`${keyName(info)}  -> ${result.action}`);
-      if (result.action === 'copy') copySelection();
-      // Paste: the keydown is cancelled above, so the browser never fires its own paste event;
-      // the host reads the clipboard and answers with a 'paste' message.
-      else if (result.action === 'paste') post({ type: 'paste' });
-      else if (result.action === 'find') openFind();
-      else toggleRuleLine();
-      return;
-    }
-    if (config.settings.keyClick) beep(1200, 0.02, 0.15);
-    // Not connected: the overlay takes Enter (reconnect) and Escape (stop); other keys go nowhere.
-    if (overlay.visible) {
-      overlay.handleKey(info.key);
-      logKey(`${keyName(info)}  -> (not connected)`);
-      return;
-    }
-    if (result.kind === 'text') {
-      // The overlay never shows what goes into a password field.
-      logKey(cursorInHiddenField || awaitingScreen ? '(key)  -> text, non-display field' : `${keyName(info)}  -> text`);
-      awaitingScreen = true;
-      post({ type: 'text', text: result.text });
-    } else if (result.kind === 'action' && result.action === 'printScreen') {
-      post({ type: 'printScreen' });
-    } else if (result.kind === 'action') {
-      logKey(`${keyName(info)}  -> ${result.action}`);
-      awaitingScreen = true;
-      post({ type: 'action', action: result.action });
-    } else {
-      logKey(`${keyName(info)}  -> (unmapped)`);
-    }
+    terminalKey(info);
   },
   { capture: true },
 );
+
+/** Another modifier key is down besides the one of this event (Shift does not count: Shift+Right Ctrl is a key name of its own). */
+function otherModifierHeld(k: KeyEventInfo): boolean {
+  return k.key === 'Control' ? k.alt || k.meta : k.key === 'Alt' ? k.ctrl || k.meta : k.ctrl || k.alt;
+}
+
+/** What a key the terminal took does: its text, its action, or nothing when the keyboard map has no entry. */
+function terminalKey(info: KeyEventInfo): void {
+  if (config.keyOverlay) post({ type: 'key', event: info });
+  const result = classifyKey(info, keymap);
+  // Copy, paste, find and the rule line are the terminal's own keys (the keymap decides
+  // which): they work while disconnected too.
+  if (result.kind === 'action' && (result.action === 'copy' || result.action === 'paste' || result.action === 'find' || result.action === 'rule')) {
+    logKey(`${keyName(info)}  -> ${result.action}`);
+    if (result.action === 'copy') copySelection();
+    // Paste: the keydown is cancelled, so the browser never fires its own paste event;
+    // the host reads the clipboard and answers with a 'paste' message.
+    else if (result.action === 'paste') post({ type: 'paste' });
+    else if (result.action === 'find') openFind();
+    else toggleRuleLine();
+    return;
+  }
+  if (config.settings.keyClick) beep(1200, 0.02, 0.15);
+  // Not connected: the overlay takes Enter (reconnect) and Escape (stop); other keys go nowhere.
+  if (overlay.visible) {
+    overlay.handleKey(info.key);
+    logKey(`${keyName(info)}  -> (not connected)`);
+    return;
+  }
+  if (result.kind === 'text') {
+    // The overlay never shows what goes into a password field.
+    logKey(cursorInHiddenField || awaitingScreen ? '(key)  -> text, non-display field' : `${keyName(info)}  -> text`);
+    awaitingScreen = true;
+    post({ type: 'text', text: result.text });
+  } else if (result.kind === 'action' && result.action === 'printScreen') {
+    post({ type: 'printScreen' });
+  } else if (result.kind === 'action') {
+    logKey(`${keyName(info)}  -> ${result.action}`);
+    awaitingScreen = true;
+    post({ type: 'action', action: result.action });
+  } else {
+    logKey(`${keyName(info)}  -> (unmapped)`);
+  }
+}
 
 /** The zoom level, bottom right of the screen for a moment after every change (Ctrl+wheel, Ctrl and +, -, 0). */
 let zoomToast: HTMLDivElement | undefined;
@@ -497,6 +570,25 @@ function showZoom(zoom: number): void {
   zoomToast.classList.add('show');
   if (zoomToastTimer) clearTimeout(zoomToastTimer);
   zoomToastTimer = setTimeout(() => zoomToast?.classList.remove('show'), 1200);
+}
+
+// The double-byte display is new. Once per tab, when its session is connected, a note says so
+// and asks for a report when a screen looks wrong. A click puts it away; it goes by itself.
+let betaNoteShown = false;
+function showBetaNote(): void {
+  if (betaNoteShown) return;
+  betaNoteShown = true;
+  const note = document.createElement('div');
+  note.id = 'beta-note';
+  note.setAttribute('role', 'status');
+  note.textContent =
+    `Double-byte display (beta), host code page ${config.settings.dbcsCodePage}. ` +
+    'Does a screen look wrong, or does typing not work as it should? Please open an issue on the GitHub page of the project; a saved trace or diagnostic report helps.';
+  viewport.append(note);
+  const hide = (): void => note.classList.remove('show');
+  note.addEventListener('click', hide);
+  setTimeout(() => note.classList.add('show'), 50);
+  setTimeout(hide, 12000);
 }
 
 let wheelAccum = 0;
@@ -583,19 +675,32 @@ canvas.addEventListener('mouseup', (e) => {
   hostMouseEvent(e, 'up');
 });
 
+/** Selects what a double-click or a triple-click picks at the pointer, kept inside the input field when there is one. */
+function selectAtClick(e: MouseEvent, pick: typeof doubleClickRange): void {
+  const cell = cellFromMouse(e);
+  if (!cell || !lastScreen) return;
+  const field = fieldRanges(lastScreen).find((r) => r.row === cell.row && !r.bypass && cell.col >= r.col && cell.col < r.col + r.length);
+  const range = pick(renderer.rowText(cell.row), cell.col, field && { col: field.col, length: field.length });
+  if (range) renderer.selectRange(cell.row, range.start, range.end);
+}
+
 /**
- * Double-click: on a word, the word (kept inside the input field when there is one); on a
- * blank inside an input field, that field's run on the row (a PDM or SEU line, a 30-byte
- * description); on a blank elsewhere, nothing.
+ * Double-click: inside a quoted string, the text between the quotes; on a word, the word
+ * without the punctuation that ends it; on a blank inside an input field, that field's run on
+ * the row (a PDM or SEU line, a 30-byte description); on a blank elsewhere, nothing.
  */
 canvas.addEventListener('dblclick', (e) => {
   e.preventDefault();
   if (hostMouseEvent(e, 'dbl')) return;
-  const cell = cellFromMouse(e);
-  if (!cell || !lastScreen) return;
-  const field = fieldRanges(lastScreen).find((r) => r.row === cell.row && !r.bypass && cell.col >= r.col && cell.col < r.col + r.length);
-  const range = doubleClickRange(renderer.rowText(cell.row), cell.col, field && { col: field.col, length: field.length });
-  if (range) renderer.selectRange(cell.row, range.start, range.end);
+  selectAtClick(e, doubleClickRange);
+});
+
+/** Triple-click: everything between the blanks around the pointer, quotes and punctuation included. */
+canvas.addEventListener('click', (e) => {
+  if (e.detail !== 3 || e.button !== 0) return;
+  const code = mouseEventCode(e, 'down');
+  if (code !== undefined && hostMouseEvents.includes(code)) return;
+  selectAtClick(e, tripleClickRange);
 });
 
 function canvasPoint(e: MouseEvent): { x: number; y: number } {
@@ -631,14 +736,14 @@ canvas.addEventListener('mousedown', (e) => {
   // Scroll bars first, then pointer events the host programmed, then the ordinary click.
   const p0 = canvasPoint(e);
   if (e.button === 0 && renderer.scrollBarAt(p0.x, p0.y) === undefined && hostMouseEvent(e, 'down')) {
-    terminal.focus();
+    focusTerminal();
     return;
   }
   if (e.button !== 0) {
     hostMouseEvent(e, 'down');
     return;
   }
-  terminal.focus();
+  focusTerminal();
   const p = canvasPoint(e);
   const target = renderer.scrollBarAt(p.x, p.y);
   if (target) {
@@ -722,6 +827,8 @@ window.addEventListener('mouseup', (e) => {
   if (handleHotspot(cell)) return;
   // A plain click moves the cursor.
   renderer.setCursor(cell.row, cell.col);
+  screenCursor = cell;
+  ime?.place();
   renderer.setRuleCell(cell.row, cell.col);
   renderOia();
   post({ type: 'click', row: cell.row, col: cell.col });
@@ -843,7 +950,7 @@ function showContextMenu(x: number, y: number): void {
     b.addEventListener('click', () => {
       hideContextMenu();
       // Focus first: Find moves the keyboard on to its box.
-      terminal.focus();
+      focusTerminal();
       run();
     });
     contextMenu.append(b);
@@ -875,6 +982,6 @@ document.addEventListener(
 );
 window.addEventListener('blur', hideContextMenu);
 
-terminal.focus();
+focusTerminal();
 renderOia();
 post({ type: 'ready' });

@@ -1,7 +1,10 @@
 import type { PasteSettings } from '../shared/screenText';
 import type { PcCommandRequest } from '../engine/pco';
+import type { DbcsTables } from '../engine/dbcs';
+import { loadDbcsTables } from './dbcsLoader';
 import type { Field } from '../engine/screen';
 import { Session5250 } from '../engine/session';
+import { describeStartupResponse, type StartupResponse } from '../engine/startupResponse';
 import { variantChars } from '../engine/variant';
 import type { KeyAction } from '../shared/keymap';
 import { friendlyNetError } from '../shared/netErrors';
@@ -25,6 +28,8 @@ export interface SessionControllerEvents {
    * (after the command exits when `wait` is set); the controller then presses Enter.
    */
   pcCommand?(kind: PcCommandKind, decision: Exclude<PcCommandDecision, 'ignore'>, wait: boolean): Promise<void>;
+  /** Loads the tables of a double-byte host code page (beta); the default reads dist/dbcs. */
+  dbcsTables?(ccsid: number): DbcsTables;
   /** The live PC command policy (settings page); the opening profile is used without it. */
   pcCommandPolicy?(): PcCommandPolicy;
   /** Password for bypass sign-on, if one is stored. */
@@ -40,7 +45,15 @@ export interface SessionControllerEvents {
    * opened with, but Bypass signon and the user ID should follow the settings page
    * on the next connect, as in ACS. Without it the opening profile is used.
    */
-  signon?(): Pick<TerminalSettings, 'autoSignon' | 'signonUser'>;
+  signon?(): Pick<TerminalSettings, 'autoSignon' | 'signonUser'> & Partial<Pick<TerminalSettings, 'kerberosSignon'>>;
+  /**
+   * Kerberos sign-on: a fresh services ticket for this host (one per connect: the host
+   * keeps a replay cache). Rejects when none can be had; the session then shows the
+   * Sign On screen.
+   */
+  kerberosTicket?(host: string): Promise<{ token: Uint8Array; spn: string; source: string }>;
+  /** Kerberos sign-on did not happen (no ticket, or the host refused it); `reason` says why. */
+  kerberosFailed?(reason: string): void;
   /** Next workstation name to try when the host rejects the current one (undefined = give up). */
   nextDeviceName?(): string | undefined;
   /** Client certificate material for TLS, if configured. */
@@ -77,6 +90,8 @@ export interface TraceEvent {
 }
 
 const TRACE_LIMIT = 5000;
+/** A double-byte (beta) session keeps every record: the trace is what finishes the beta, so it is not cut at TRACE_LIMIT. */
+const DBCS_TRACE_LIMIT = 200000;
 const NUL = String.fromCharCode(0);
 const LF = String.fromCharCode(10);
 const RECONNECT_DELAYS_MS = [2000, 5000, 10000, 20000, 30000];
@@ -111,6 +126,12 @@ export class SessionController {
   private connectedAt = 0;
   private deviceRetries = 0;
   private lastDetail = '';
+  /** A Kerberos ticket went out on this connection: the first screen says whether the host took it. */
+  private kerberosCheck = false;
+  /** An error Startup Response Record (the host closes the connection after it). */
+  private startupError = '';
+  /** Counts connect() calls, so one whose ticket arrives after a newer connect() steps aside. */
+  private connectAttempt = 0;
 
   constructor(
     readonly profile: TerminalSettings,
@@ -120,14 +141,21 @@ export class SessionController {
     this.session = this.createSession();
   }
 
-  private createSession(): Session5250 {
+  /** Tables of the double-byte host code page, loaded when the connection asks for the beta. */
+  private dbcsTables: DbcsTables | undefined;
+
+  private createSession(kerberosTicket?: Uint8Array): Session5250 {
+    const dbcs = this.profile.dbcs ? this.dbcsTables : undefined;
     return new Session5250(
       {
         screenSize: this.profile.screenSize,
-        codePage: this.profile.codePage,
+        codePage: dbcs ? this.profile.dbcsCodePage : this.profile.codePage,
+        dbcs,
         deviceName: this.profile.deviceName,
         keyboardType: this.profile.keyboardType,
         typeAhead: this.profile.typeAhead,
+        enhanced: this.profile.enhancedInterface,
+        kerberosTicket,
       },
       {
         send: (bytes, forTrace) => {
@@ -139,9 +167,11 @@ export class SessionController {
         update: () => {
           this.screensReceived += 1;
           this.checkSignon();
+          this.checkKerberos();
           this.publish();
           void this.maybeSignon();
         },
+        startupResponse: (r) => this.onStartupResponse(r),
         alarm: () => {
           if (this.profile.alarm) this.events.alarm();
         },
@@ -198,6 +228,16 @@ export class SessionController {
     }
     this.wantConnected = true;
     this.clearTimers();
+    if (this.profile.dbcs && !this.dbcsTables) {
+      try {
+        this.dbcsTables = (this.events.dbcsTables ?? loadDbcsTables)(this.profile.dbcsCodePage);
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err);
+        this.events.log(`double-byte tables for code page ${this.profile.dbcsCodePage} not loaded: ${why}`);
+        this.setStatus('disconnected', `Double-byte display (beta): the tables for code page ${this.profile.dbcsCodePage} could not be loaded`);
+        return;
+      }
+    }
     this.session = this.createSession();
     this.signonDone = false;
     this.signonSkipLogged = false;
@@ -205,7 +245,20 @@ export class SessionController {
     this.signonHintShown = false;
     this.trace = [];
     this.traceStart = Date.now();
+    this.kerberosCheck = false;
+    this.startupError = '';
     this.setStatus('connecting', `${this.profile.host}:${this.profile.port}`, { attempt: this.reconnectAttempt + 1 });
+    const attempt = ++this.connectAttempt;
+    const signon = this.events.signon?.() ?? this.profile;
+    if (signon.kerberosSignon) {
+      const ticket = await this.kerberosTicket();
+      // Disconnected (or connected again) while the ticket was being fetched.
+      if (attempt !== this.connectAttempt || !this.wantConnected) return;
+      if (ticket) {
+        this.session = this.createSession(ticket);
+        this.kerberosCheck = true;
+      }
+    }
     const connection = this.createTransport({
       data: (bytes) => {
         this.record('in', bytes);
@@ -229,15 +282,21 @@ export class SessionController {
             return;
           }
         }
-        this.setStatus('disconnected', early && this.profile.deviceName ? `connection closed by host (workstation ${this.profile.deviceName} in use?)` : 'connection closed by host');
+        this.setStatus(
+          'disconnected',
+          this.startupError
+            ? `connection closed by host: ${this.startupError}`
+            : early && this.profile.deviceName
+              ? `connection closed by host (workstation ${this.profile.deviceName} in use?)`
+              : 'connection closed by host',
+        );
         this.publish();
         this.scheduleReconnect();
       },
       error: (err) => this.events.log(`socket error: ${err.message}`),
     });
     this.connection = connection;
-    const signon = this.events.signon?.() ?? this.profile;
-    if (signon.autoSignon && !this.profile.tls) {
+    if (signon.autoSignon && !signon.kerberosSignon && !this.profile.tls) {
       this.events.log('warning: bypass sign-on over plain telnet sends the user profile and password unencrypted; use TLS (port 992) where the host offers it');
     }
     try {
@@ -435,6 +494,60 @@ export class SessionController {
     return rows.join(LF);
   }
 
+  /** A Kerberos ticket for this connect, or undefined (logged and reported) when none can be had. */
+  private async kerberosTicket(): Promise<Uint8Array | undefined> {
+    if (!this.events.kerberosTicket) return undefined;
+    try {
+      const ticket = await this.events.kerberosTicket(this.profile.host);
+      this.events.log(`Kerberos sign-on: ticket for ${ticket.spn} (${ticket.source}, ${ticket.token.length} bytes)`);
+      return ticket.token;
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      this.events.log(`Kerberos sign-on not possible, the Sign On screen follows: ${reason}`);
+      this.events.kerberosFailed?.(`no Kerberos ticket for ${this.profile.host}: ${reason}`);
+      return undefined;
+    }
+  }
+
+  /** Startup Response codes that are about the sign-on itself (others are device problems, reported in the status). */
+  private static readonly SIGNON_REFUSED = ['I906', '8936', '8937'];
+
+  private onStartupResponse(r: StartupResponse): void {
+    const what = `${r.code} ${describeStartupResponse(r.code)}`;
+    this.events.log(`host startup response: ${what}${r.device ? `, workstation ${r.device}` : ''}`);
+    if (!r.ok) this.startupError = what;
+    if (SessionController.SIGNON_REFUSED.includes(r.code)) {
+      this.kerberosCheck = false;
+      this.events.kerberosFailed?.(`the host did not sign on with the Kerberos ticket: ${what}`);
+    } else if (!r.ok) {
+      this.kerberosCheck = false;
+    }
+  }
+
+  /** Screens after a Kerberos sign-on within which the first real screen is expected. */
+  private static readonly KERBEROS_SCREENS = 8;
+
+  /**
+   * The first screen with fields after a Kerberos ticket was sent: the Sign On screen means
+   * the host did not take it (principal not mapped by EIM, ticket for another service ...).
+   */
+  private checkKerberos(): void {
+    if (!this.kerberosCheck) return;
+    if (this.screensReceived > SessionController.KERBEROS_SCREENS) {
+      this.kerberosCheck = false;
+      return;
+    }
+    if (this.session.state.inputInhibited !== 'none' || !this.session.screen.fields.length) return;
+    this.kerberosCheck = false;
+    if (this.signonPasswordField()) {
+      const reason = 'the host showed the Sign On screen: it did not accept the Kerberos ticket (is the principal mapped to a user profile through EIM?)';
+      this.events.log(`Kerberos sign-on: ${reason}`);
+      this.events.kerberosFailed?.(reason);
+    } else {
+      this.events.log('Kerberos sign-on: signed on with the Kerberos ticket');
+    }
+  }
+
   /** Screens after connect on which bypass sign-on may still act (sign-on may follow a message screen). */
   private static readonly SIGNON_SCREENS = 5;
 
@@ -444,9 +557,9 @@ export class SessionController {
    * hostile host never gets it in a field that shows, and never after the first screens.
    */
   private async maybeSignon(): Promise<void> {
-    const { autoSignon, signonUser } = this.events.signon?.() ?? this.profile;
+    const { autoSignon, signonUser, kerberosSignon } = this.events.signon?.() ?? this.profile;
     const user = signonUser.trim();
-    if (this.signonDone || !this.connected || !autoSignon || !user) return;
+    if (kerberosSignon || this.signonDone || !this.connected || !autoSignon || !user) return;
     if (this.screensReceived > SessionController.SIGNON_SCREENS) return;
     const s = this.session.screen;
     const inputs = s.fields.filter((f) => !f.bypass);
@@ -491,7 +604,8 @@ export class SessionController {
       description: `TN5250 trace (${this.session.terminalType}) - ${this.profile.name}`,
       port: this.profile.port,
       term: this.session.terminalType,
-      negotiated: [],
+      negotiated: this.session.negotiation(),
+      ...(this.session.dbcs ? { dbcs: { codePage: this.profile.dbcsCodePage, note: 'double-byte display (beta); cells: SO and SI one blank cell each, a double-byte character two cells (UNCONFIRMED)' } } : {}),
       records: this.trace.filter((e) => e.dir === 'in' && e.hex.endsWith('ffef')).length,
       events: this.trace,
     };
@@ -527,7 +641,8 @@ export class SessionController {
 
   private record(dir: 'in' | 'out', bytes: Uint8Array): void {
     this.trace.push({ t: Date.now() - this.traceStart, dir, hex: hex(bytes) });
-    if (this.trace.length > TRACE_LIMIT) this.trace.splice(0, this.trace.length - TRACE_LIMIT);
+    const limit = this.profile.dbcs ? DBCS_TRACE_LIMIT : TRACE_LIMIT;
+    if (this.trace.length > limit) this.trace.splice(0, this.trace.length - limit);
   }
 
   private setStatus(status: ConnectionStatus, detail: string, info: ConnectionInfo = { attempt: this.reconnectAttempt }): void {

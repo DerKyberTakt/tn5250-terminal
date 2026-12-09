@@ -5,11 +5,13 @@ import { rowText } from './screenText';
  * Syntax colouring for the SEU (Source Entry Utility) edit and browse screens:
  * CL (and command definitions), DDS, RPG/RPGLE (fixed, free and fully free),
  * DB2 SQL including SQL embedded in RPG, and C/C++ (QSYSINC headers, QCSRC).
- * Colouring only: nothing is sent to the host. The terminal works out the
- * language from the source file name in the SEU header (QRPGLESRC, QCLLESRC,
- * QDDSSRC, QSQLSRC, H ...), then from SEU's FMT line (an RPG or DDS spec
- * format), then from the code itself. A member it cannot place is left in the
- * host's colours: wrong colours are worse than none.
+ * Colouring only: nothing is sent to the host. A language is named only when it is
+ * established: SEU's FMT line (an RPG or DDS spec format) first; then the source file name
+ * (QRPGLESRC, QCLSRC, QDDSSRC, QSQLSRC ...) as a hint, kept unless the visible lines clearly
+ * show another language; a file with no standard name (QUDFSRC, MYSRC ...) needs strong
+ * evidence in the lines themselves. Nothing is ever a default: a member the terminal cannot
+ * place, and one whose language has no tokenizer (COBOL, CMD, REXX, UIM panels, text), is left
+ * in the host's colours. Wrong colours are worse than none.
  */
 
 export type SourceLang = 'rpg' | 'cl' | 'dds' | 'sql' | 'c';
@@ -39,8 +41,10 @@ export interface SeuLine {
 }
 
 export interface SeuScreen {
-  /** Undefined when the language is not known: the screen is then left in the host's colours. */
+  /** Undefined when the language is not established or has no highlighter: the screen is then left in the host's colours. */
   lang: SourceLang | undefined;
+  /** What the detector named, highlighter or not (COBOL, CMD, REXX, UIM, text). Undefined when it could not tell. */
+  kind: SourceKind | undefined;
   /** Source column of the first visible character ("Columns . . . : 1 71"). */
   firstColumn: number;
   sourceFile: string;
@@ -645,16 +649,35 @@ function highlightRpg(lines: string[], firstColumn: number): Out[] {
 }
 
 // ---------------------------------------------------------------------------
-// Language detection
+// Language detection: evidence, not defaults
 
-export function languageFromFile(sourceFile: string): SourceLang | undefined {
+/** Every kind of source the detector can name. Only SourceLang kinds have a highlighter. */
+export type SourceKind = SourceLang | 'cobol' | 'cmd' | 'rexx' | 'uim' | 'text';
+
+const HIGHLIGHTED = new Set<string>(['rpg', 'cl', 'dds', 'sql', 'c']);
+
+/** True when the kind has a tokenizer (the others are known, and left in the host's colours). */
+export function hasHighlighter(kind: SourceKind | undefined): kind is SourceLang {
+  return kind !== undefined && HIGHLIGHTED.has(kind);
+}
+
+/**
+ * A hint from the source file name. Only the standard names say anything; a file the
+ * installation named itself (QUDFSRC, MYSRC ...) gives no hint and the content decides.
+ */
+export function languageFromFile(sourceFile: string): SourceKind | undefined {
   const f = sourceFile.toUpperCase();
   if (/RPG/.test(f)) return 'rpg';
-  if (/^Q?CL|CLLE|CLP|QCL|QCMDSRC/.test(f)) return 'cl';
-  if (/DDS|DSPF|PRTF|QPF|QLF/.test(f)) return 'dds';
-  if (/SQL/.test(f)) return 'sql';
+  if (/^(Q?CL(LE)?(SRC)?|QCLP)$/.test(f)) return 'cl';
+  if (/^Q?CMD(SRC)?$/.test(f)) return 'cmd';
+  if (/^(QDDS(SRC)?|QPFSRC|QLFSRC|QDSPFSRC|QPRTFSRC|DDSSRC|QDSPF|QPRTF)$/.test(f)) return 'dds';
+  if (/^QSQL(SRC)?$/.test(f)) return 'sql';
+  if (/^(QCBL(LE)?(SRC)?|QCOBOL(SRC)?)$/.test(f)) return 'cobol';
+  if (/^(QREXSRC|QREXX(SRC)?)$/.test(f)) return 'rexx';
+  if (/^(QPNLSRC|QUIMSRC)$/.test(f)) return 'uim';
+  if (/^(QTXTSRC|QTEXTSRC)$/.test(f)) return 'text';
   // QSYSINC's C header files (H, SYS, MIH, ARPA, NET, NETINET, NETNS) and C/C++ source files.
-  if (/^(H|SYS|MIH|ARPA|NET|NETINET|NETNS)$|CSRC|CPPSRC|QCXX/.test(f)) return 'c';
+  if (/^(H|SYS|MIH|ARPA|NET|NETINET|NETNS)$|^Q(C|CPP|CXX)SRC$|^QCXX/.test(f)) return 'c';
   return undefined;
 }
 
@@ -668,30 +691,160 @@ export function languageFromFormatLine(fmtLine: string): SourceLang | undefined 
   return undefined;
 }
 
-/** Guesses the language from the visible lines (source file names are not always standard). */
-export function languageFromContent(lines: string[], firstColumn: number): SourceLang | undefined {
-  let rpg = 0;
-  let dds = 0;
-  let cl = 0;
-  let sql = 0;
-  let c = 0;
-  for (const t of lines) {
-    const at = (c: number): string => t[c - firstColumn] ?? '';
-    if (/^\s*#\s*(include|define|pragma|if|ifdef|ifndef|else|elif|endif|undef)\b/.test(t)) c += 3;
-    if (/^\s*(typedef|struct|extern|static|void|int|char|unsigned)\b/.test(t) || /;\s*$/.test(t) && /[{}]/.test(t)) c++;
-    if (/^\s*(\*\*free|dcl-|ctl-opt)/i.test(t)) rpg += 3;
-    if (at(6).toUpperCase() === 'A' && firstColumn <= 6) dds++;
-    else if (/[HFDCP]/i.test(at(6)) && firstColumn <= 6) rpg++;
-    if (/^\s*(\w+:\s*)?(PGM|ENDPGM|DCL|DCLF|CHGVAR|MONMSG|CALL|SNDPGMMSG|RTVJOBA|OVRDBF|DLTOVR|GOTO|IF|ELSE|DO|ENDDO)\b/i.test(t)) cl++;
-    if (/^\s*(select|insert|update|delete|create|alter|drop|with|set|call|values|merge)\b/i.test(t)) sql++;
+type Scores = Record<SourceKind, number>;
+
+const RPG_FIXED_OPS = words(`
+  eval evalr callp call callb chain read reade readp readpe setll setgt write update delete unlock open close exfmt
+  plist parm kfld klist begsr endsr exsr if ifeq ifne ifgt iflt ifge ifle else endif dow dou enddo do doweq downe select
+  when other endsl move movel movea mvr z-add z-sub add sub mult div cat scan subst xlate check checkr lookup clear reset
+  dsply return seton setoff sorta except time occur define in out commit rolbk monitor on-error endmon cab cabeq cabne
+  comp goto tag leave iter dump
+`);
+
+const CL_COMMANDS = words(`
+  chgvar call sndpgmmsg monmsg ovrdbf dltovr cpyf rtvjoba addlible rmvlible dlyjob sndusrmsg rcvmsg rcvf sndf
+  chgdtaara rtvdtaara runsql runsqlstm sbmjob clrpfm dltf crtpf crtlf chkobj addpfm crtpgm crtbndrpg crtclpgm endjob
+  rtvobjd rtvmbrd rtvsysval chgjob chglibl wrkobj dspobj strsql dsplog crtdupobj movobj rnmobj cpyfrmstmf cpytostmf
+  sndmsg sndbrkmsg wrksplf cpysplf dltspla
+`);
+
+/** Scores the visible lines for every kind. A line counts only for what is distinctive; 5 = one decisive line. */
+function scoreContent(rawLines: string[], firstColumn: number): Scores {
+  const s: Scores = { rpg: 0, cl: 0, dds: 0, sql: 0, c: 0, cobol: 0, cmd: 0, rexx: 0, uim: 0, text: 0 };
+  const pad = firstColumn > 1 ? ' '.repeat(firstColumn - 1) : '';
+  let inExec = false; // inside an EXEC SQL statement of an RPG program: those lines belong to RPG
+  let firstCode = true;
+  for (const raw of rawLines) {
+    if (!raw.trim()) continue;
+    const t = pad + raw;
+    const u = t.trim();
+
+    // Free-form RPG and embedded SQL.
+    if (/^\*\*free\b/i.test(u)) s.rpg += 5;
+    else if (/^(dcl-(s|c|ds|f|pr|pi|proc|subf|parm|enum)|ctl-opt|end-(proc|ds|pr|pi|enum)|on-error|begsr|endsr)\b/i.test(u) && /[;(]|\b(proc|ds|pr|pi)\b/i.test(u)) s.rpg += 3;
+    else if (/^\/(free|end-free)\b/i.test(u)) s.rpg += 3;
+    else if (/^\*in(lr|\d\d)\s*=\s*\*(on|off)\s*;/i.test(u)) s.rpg += 3;
+    if (/^exec\s+sql\b/i.test(u) || /^.{5}C\/\s*EXEC\s+SQL/i.test(t)) {
+      s.rpg += 2;
+      inExec = !/;\s*$/.test(u) && !/^.{5}C\/\s*END-EXEC/i.test(t);
+      continue;
+    }
+    if (inExec) {
+      if (/;\s*$/.test(u) || /^.{5}C\/\s*END-EXEC/i.test(t)) inExec = false;
+      continue;
+    }
+
+    // Free-form statements without a declaration (column-limited or fully free): RPG-only words and operators.
+    if (/^(endif|enddo|endfor|endsl|endmon|leave|iter|leavesr)\s*;/i.test(u) || /^(select|other|monitor)\s*;/i.test(u)) s.rpg += 2;
+    else if (/=\s*\*(on|off|blank|blanks|zero|zeros|loval|hival|nulls|date|entry)\s*;/i.test(u) || /^[^']*<>[^']*;\s*$/.test(u)) s.rpg += 2;
+    else if (/%(trim|trimr|triml|char|dec|int|eof|found|equal|len|size|subst|scan|lookup|date|editc|elem|addr|parms|error|status|abs|rem|div)\s*\(/i.test(u) && /;\s*$/.test(u)) s.rpg += 2;
+    else if (/^(exsr|callp|eval|evalr|chain|read|reade|readp|setll|setgt|write|update|delete|clear|reset|dsply|exfmt|unlock)(\([a-z]*\))?\s+\S.*;\s*$/i.test(u) && !/^(delete\s+from|update\s+\S+\s+set)b/i.test(u)) s.rpg += 2;
+
+    // Fixed-form RPG and DDS: a spec letter in column 6 with the layout of that spec.
+    const spec = (t[5] ?? '').toUpperCase();
+    if (/^[HFDCPA]$/.test(spec)) {
+      if (spec === 'H') {
+        if (/^.{5}H\s+\S+\(/i.test(t)) s.rpg += 3;
+      } else if (spec === 'F') {
+        if (/^.{5}F\S+\s+[IOUC][ PSFAR]\s.{0,30}\b(DISK|WORKSTN|PRINTER|SPECIAL|SEQ)\b/i.test(t)) s.rpg += 3;
+      } else if (spec === 'D') {
+        if (/^(S|DS|C|PR|PI|PARM)$/i.test(t.slice(23, 25).trim()) && /^.{5}D\s*[\w$#@]/.test(t)) s.rpg += 3;
+      } else if (spec === 'P') {
+        if (/^.{5}P\s*[\w$#@]+\s+[BE]\b/i.test(t) && /^[BE]$/i.test(t.slice(23, 24))) s.rpg += 2;
+      } else if (spec === 'C') {
+        const opWord = /^[A-Za-z][A-Za-z0-9-]*/.exec(t.slice(25, 35).trim())?.[0] ?? '';
+        if (opWord && RPG_FIXED_OPS.has(opWord.toUpperCase()) && t[6] !== '*' && t[6] !== '/') s.rpg += 3;
+      } else {
+        // DDS: record format, key, field with a length, or a keyword in the functions area.
+        const name = t.slice(18, 28).trim();
+        const nameOk = /^[A-Z$#@][\w$#@]*$/i.test(name);
+        if (t[16] === 'R' && nameOk) s.dds += 3;
+        else if (/^[KSOJH]$/i.test(t[16] ?? '') && nameOk) s.dds += 2;
+        else if (nameOk && /^\s*\d{1,5}$/.test(t.slice(29, 34)) && /^[ A-Z]?$/i.test(t[34] ?? '')) s.dds += 2;
+        else if (/^.{5}A.{37,}\b(TEXT|COLHDG|DSPATR|EDTCDE|REFFLD|UNIQUE|PFILE|DSPSIZ|ERRMSG|CHECK|VALUES|ALIAS|SFL\w*|CA\d\d|CF\d\d)\b/i.test(t)) s.dds += 2;
+        else if (t[6] === '*') s.dds += 0.5;
+        else if (!t.slice(6, 38).trim() && /^\s*\+?\d{0,3}\s*$/.test(t.slice(38, 44)) && /^\s*(\+?\d+\s*)?('|[A-Z][A-Z0-9]*\()/i.test(t.slice(38))) s.dds += 1;
+        else if (!t.slice(6, 44).trim() && /^\s*('[^']*'|[A-Z][A-Z0-9]*\()/i.test(t.slice(44))) s.dds += 1;
+      }
+    }
+
+    // CL.
+    if (/^(\w+:\s*)?PGM\b(\s+PARM\(.*)?\s*(\/\*.*)?$/i.test(u) || /^ENDPGM\b/i.test(u)) s.cl += 3;
+    if (/^DCL(F)?\s+(VAR|FILE)\(/i.test(u)) s.cl += 3;
+    else {
+      const verb = /^(?:\w+:\s*)?([A-Z][A-Z0-9]{1,9})\b/i.exec(u)?.[1]?.toUpperCase() ?? '';
+      if (CL_COMMANDS.has(verb) && /\b[A-Z]{2,10}\(/i.test(u)) s.cl += 3;
+      else if (/^(\w+:\s*)?[A-Z][A-Z0-9]{2,9}\s+[A-Z]{2,10}\((&\w+|\*[A-Z]+)/i.test(u)) s.cl += 2;
+      else if (/^(IF|ELSE|DO|ENDDO|GOTO)\b.*(\bCOND\(|\bCMDLBL\(|&\w)/i.test(u)) s.cl += 2;
+    }
+
+    // SQL.
+    if (/^CREATE\s+(OR\s+REPLACE\s+)?(FUNCTION|PROCEDURE|TABLE|VIEW|INDEX|TRIGGER|ALIAS|TYPE|VARIABLE|SCHEMA|SEQUENCE|MASK|PERMISSION)\b/i.test(u)) s.sql += 5;
+    else if (/^(INSERT\s+INTO|DELETE\s+FROM|UPDATE\s+[\w."]+\s+SET|MERGE\s+INTO)\b/i.test(u)) s.sql += 3;
+    else if (/^SELECT\b/i.test(u) && /\bFROM\b/i.test(u)) s.sql += 3;
+    else if (/^(FROM|WHERE|GROUP\s+BY|ORDER\s+BY|HAVING|UNION(\s+ALL)?|(LEFT\s+(OUTER\s+)?|INNER\s+)?JOIN)\s+\S/i.test(u)) s.sql += 1;
+    else if (/^(RETURNS\s+(TABLE|\w+)|LANGUAGE\s+SQL|READS\s+SQL\s+DATA|MODIFIES\s+SQL\s+DATA|NO\s+SQL|(NOT\s+)?DETERMINISTIC|EXTERNAL\s+NAME|PARAMETER\s+STYLE|SPECIFIC\s+\w+|DECLARE\s+\w+\s+(CURSOR|CHAR|VARCHAR|INT|INTEGER|DEC|DECIMAL|SMALLINT|BIGINT|DATE|TIMESTAMP)\b|RETURN\s+(SELECT|\())/i.test(u)) s.sql += 2;
+    // SQL PL and the statements of a script that creates nothing: a condition handler is SQL
+    // and nothing else; DROP, ALTER, COMMENT ON, LABEL ON, GRANT and REVOKE name an SQL object.
+    else if (/^DECLARE\s+(CONTINUE|EXIT|UNDO)\s+HANDLER\s+FOR\b/i.test(u)) s.sql += 5;
+    else if (/^(DROP|ALTER)\s+(FUNCTION|PROCEDURE|TABLE|VIEW|INDEX|TRIGGER|ALIAS|TYPE|VARIABLE|SCHEMA|SEQUENCE|MASK|PERMISSION|SPECIFIC\s+(FUNCTION|PROCEDURE))\s+[\w."]/i.test(u)) s.sql += 3;
+    else if (/^(COMMENT|LABEL)\s+ON\s+\w/i.test(u) || /^(GRANT|REVOKE)\s+[\w ,]+\s+ON\s+\w/i.test(u)) s.sql += 3;
+    // A comment line, however far its text is indented after the two hyphens.
+    else if (/^--(\s|$)/.test(u) || /^--\S/.test(u)) s.sql += 0.5;
+
+    // C / C++.
+    if (/^#\s*(include|define|pragma|ifdef|ifndef|endif|elif|undef|if|else)\b/.test(u)) s.c += 3;
+    else if (/\b(int|void)\s+main\s*\(/.test(u)) s.c += 3;
+    else if (/^(typedef|struct|extern|static|unsigned|const|void|int|char|long|short|double|float)\b/.test(u) && /[;{(]\s*$/.test(u)) s.c += 2;
+    else if (/^for\s*\([^;]*;[^;]*;[^)]*\)/.test(u) || (/->\w+/.test(u) && /;\s*$/.test(u))) s.c += 2;
+    else if (/^(\}\s*;?|\{)\s*$/.test(u)) s.c += 0.5;
+
+    // COBOL.
+    if (/^PROGRAM-ID\s*\./i.test(u) || /\b(IDENTIFICATION|ENVIRONMENT|DATA|PROCEDURE)\s+DIVISION\b/i.test(u)) s.cobol += 5;
+    else if (/^[A-Z][A-Z0-9-]*\s+SECTION\s*\./i.test(u) || /^STOP\s+RUN\s*\./i.test(u)) s.cobol += 3;
+    else if (/\bPIC(TURE)?\s+[X9SV(]/i.test(u) || (/^(PERFORM|MOVE\s+\S+\s+TO)\b/i.test(u) && /\.\s*$/.test(u))) s.cobol += 2;
+
+    // CMD source, REXX, UIM panel groups.
+    if (/^CMD\s+PROMPT\(/i.test(u)) s.cmd += 5;
+    else if (/^(PARM\s+KWD\(|ELEM\s|QUAL\s|DEP\s+CTL\(|PMTCTL\s)/i.test(u) && /\b(KWD|TYPE|CTL|PMTCTL)\(/i.test(u)) s.cmd += 3;
+    if (firstCode && /^\/\*.*\bREXX\b.*\*\/$/i.test(u)) s.rexx += 5;
+    else if (/^(PARSE\s+(UPPER\s+)?(ARG|VAR|VALUE|PULL)\b|ADDRESS\s+\w+|SAY\s+\S|SIGNAL\s+ON\b)/i.test(u)) s.rexx += 2;
+    if (/^:E?PNLGRP\b/i.test(u)) s.uim += 5;
+    else if (/^:(HELP|EHELP|PANEL|EPANEL|COPYR|CLASS|DATA|LISTDEF|TOPIC|TITLE|MENU|CMDGRP)\b/i.test(u)) s.uim += 3;
+    else if (/^:[A-Za-z][A-Za-z0-9]*([. ]|$)/.test(u)) s.uim += 1;
+
+    firstCode = false;
   }
-  const best = Math.max(rpg, dds, cl, sql, c);
-  if (best === 0) return undefined;
-  if (best === rpg) return 'rpg';
-  if (best === dds) return 'dds';
-  if (best === cl) return 'cl';
-  if (best === sql) return 'sql';
-  return 'c';
+  return s;
+}
+
+const DECISIVE = 5;
+
+/**
+ * Names the language of a source member from evidence. SEU's own format line decides first. Then the source
+ * file name is only a hint, kept unless the visible lines clearly show another language. A file with no hint
+ * needs strong evidence in the lines (one decisive line or several distinctive ones, and no rival); mixed or
+ * too little to go on gives no answer, and no answer means no colours at all.
+ */
+export function detectLanguage(sourceFile: string, fmtLang: SourceLang | undefined, lines: string[], firstColumn: number): SourceKind | undefined {
+  if (fmtLang) return fmtLang;
+  const scores = scoreContent(lines, firstColumn);
+  const ranked = (Object.keys(scores) as SourceKind[]).filter((k) => scores[k] > 0).sort((a, b) => scores[b] - scores[a]);
+  const top = ranked[0];
+  const hint = languageFromFile(sourceFile);
+  if (hint) {
+    if (top && top !== hint && scores[top] >= DECISIVE && scores[hint] * 2 < scores[top]) return top;
+    return hint;
+  }
+  if (!top || scores[top] < DECISIVE) return undefined;
+  const second = ranked[1];
+  if (second && scores[second] * 2 > scores[top]) return undefined;
+  return top;
+}
+
+/** The language of the visible lines alone (no file name, no format line). */
+export function languageFromContent(lines: string[], firstColumn: number): SourceKind | undefined {
+  return detectLanguage('', undefined, lines, firstColumn);
 }
 
 // ---------------------------------------------------------------------------
@@ -737,8 +890,8 @@ export function detectSeu(s: ScreenSnapshot): SeuScreen | undefined {
     lines.push({ row: r, col, text: raw });
   }
   if (!lines.length) return undefined;
-  const lang = languageFromFile(sourceFile) ?? fmtLang ?? languageFromContent(lines.map((l) => l.text), firstColumn);
-  return { lang, firstColumn, sourceFile, lines };
+  const kind = detectLanguage(sourceFile, fmtLang, lines.map((l) => l.text), firstColumn);
+  return { lang: hasHighlighter(kind) ? kind : undefined, kind, firstColumn, sourceFile, lines };
 }
 
 /** Token kinds for each line of source text (one entry per character). */

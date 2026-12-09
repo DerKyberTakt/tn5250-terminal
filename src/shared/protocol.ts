@@ -97,6 +97,24 @@ export interface ScreenSnapshot {
   };
   /** This screen is what the host answered to Page Down (1) or Page Up (-1). */
   paged?: 1 | -1;
+  /** Grid lines of a double-byte display (DDS GRDLIN, GRDBOX); absent when there are none. */
+  grid?: SnapshotGridRun[];
+}
+
+/**
+ * A straight piece of grid line along one border of `length` positions from (row, col), both
+ * from 0. `side`: 0 upper border, 1 lower, 2 left, 3 right. `color` is the host's colour number
+ * (1 blue, 2 green, 3 cyan, 4 red, 5 violet, 6 yellow, 7 white, 8 grey, 9 to 15 the light ones,
+ * 16 black), `style` its line type (0 solid, 1 thick, 2 double, 3 dotted, 8 dashed, 9 thick
+ * dashed, 10 double dashed).
+ */
+export interface SnapshotGridRun {
+  side: 0 | 1 | 2 | 3;
+  row: number;
+  col: number;
+  length: number;
+  color: number;
+  style: number;
 }
 
 export type InputInhibit = 'none' | 'system' | 'error';

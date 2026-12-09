@@ -1,6 +1,6 @@
 import { ATTR_NORMAL, decodeAttribute, isAttribute, type Color } from '../engine/attributes';
 import type { ScreenSnapshot, SnapshotScrollBar, SnapshotWindow } from '../shared/protocol';
-import { decoratedFieldCells, detectSubfiles, fieldRanges, keyLabelsIn, markedFieldRanges, rowText, urlsIn, visibleRows, type FieldRange, type SubfileArea } from '../shared/screenText';
+import { cellsText, decoratedFieldCells, detectSubfiles, wholeWideCharacters, fieldRanges, keyLabelsIn, markedFieldRanges, rowText, urlsIn, visibleRows, type FieldRange, type SubfileArea } from '../shared/screenText';
 import type { FindMatch } from '../shared/screenFind';
 import type { ColumnSeparators, CursorStyle, WatermarkPosition } from '../shared/settings';
 import { highlightScreen, Tok } from '../shared/sourceHighlight';
@@ -8,6 +8,7 @@ import { inferTextWindows } from '../shared/textWindows';
 import { fitFont, shrinkScale } from './fit';
 import { placeWatermark, tileWatermark } from './watermark';
 import { scrollBarGeometry, scrollBarHit, type Rect, type ScrollBarGeometry, type ScrollHit } from './gui';
+import { WIDE_CONT, backgroundCells, isContinuation, wideGlyphAt } from '../shared/wide';
 import { nextPaging, pagingBar, type PageView, type PagingState } from './subfilePaging';
 
 /** The lists whose page is remembered while another screen is shown. */
@@ -161,6 +162,8 @@ export interface RendererOptions {
   fillWindow: boolean;
   /** A screen bigger than its box at zoom 1 or less: shrink the drawing to fit, or scroll. */
   screenOverflow: 'shrink' | 'scroll';
+  /** Off: no scroll bar of any kind beside lists (the host's or the one drawn for More... / Bottom). */
+  enhancedInterface: boolean;
   /** Font size in CSS pixels when autoFit is off. */
   fontSize: number;
   fontStyle: 'plain' | 'bold';
@@ -186,6 +189,8 @@ export interface RendererOptions {
   watermarkOffsetY: number;
   underlineUrls: boolean;
   keyButtons: boolean;
+  /** Draw a scroll bar beside every subfile (More... / Bottom), not only host-defined ones. */
+  subfileScrollBar: boolean;
   /** Enhanced mode: frame windows the host drew with border characters like its GUI windows. */
   textWindows: boolean;
   demoMode: boolean;
@@ -215,6 +220,7 @@ export class Renderer {
     autoFit: true,
     fillWindow: false,
     screenOverflow: 'shrink',
+    enhancedInterface: true,
     fontSize: 14,
     fontStyle: 'plain',
     textRendering: 'smooth',
@@ -238,6 +244,7 @@ export class Renderer {
     watermarkOffsetY: 0,
     underlineUrls: true,
     keyButtons: false,
+    subfileScrollBar: false,
     textWindows: true,
     demoMode: false,
     demoLabel: 'DEMO',
@@ -320,8 +327,7 @@ export class Renderer {
     this.ranges = fieldRanges(screen);
     this.boxRanges = markedFieldRanges(screen);
     this.syntax = highlightScreen(screen);
-    // A list without a scroll bar of the host (More... / Bottom) gets one drawn beside it.
-    this.subfiles = !screen.gui?.scrollBars.length ? detectSubfiles(screen) : [];
+    this.subfiles = this.options.subfileScrollBar && this.options.enhancedInterface && !screen.gui?.scrollBars.length ? detectSubfiles(screen) : [];
     this.trackPaging(screen);
     this.refreshWindows();
     this.selectionMask = selectionWidgetCells(screen);
@@ -499,6 +505,22 @@ export class Renderer {
     this.draw();
   }
 
+  /** A cell's box in canvas CSS pixels (the inverse of cellAt), for an element laid over the screen. */
+  cellBox(row: number, col: number): { left: number; top: number; width: number; height: number } {
+    const p = this.pad * this.scaleYValue;
+    return {
+      left: p + col * this.cellW * this.scaleXValue,
+      top: p + row * this.cellH * this.scaleYValue,
+      width: this.cellW * this.scaleXValue,
+      height: this.cellH * this.scaleYValue,
+    };
+  }
+
+  /** The CSS font of the screen text as it shows at the current scale. */
+  cssFont(): string {
+    return this.font(Math.max(6, Math.round(this.fontPx * this.scaleYValue)));
+  }
+
   /** Converts a point in canvas CSS pixels to a cell, clamped to the screen. */
   cellAt(x: number, y: number): { row: number; col: number } | undefined {
     if (!this.screen) return undefined;
@@ -552,7 +574,7 @@ export class Renderer {
     if (!this.screen || this.viewportW <= 0 || this.viewportH <= 0) return;
     const { rows, cols } = this.screen;
     this.pad = this.options.uiMode === 'enhanced' ? this.theme.enhanced.padding : 0;
-    this.gutter = GUTTER;
+    this.gutter = this.options.subfileScrollBar && this.options.enhancedInterface ? GUTTER : 0;
     const m = fitFont({
       boxW: this.viewportW - this.gutter,
       boxH: this.viewportH,
@@ -659,9 +681,11 @@ export class Renderer {
         continue; // the attribute position itself displays as a blank
       }
       const ch = s.text.charAt(i);
-      // A null cell outside any field shows nothing: no underline, no reverse.
-      const decorated = ch !== NULL || this.fieldMask[i] === 1;
-      if (!decorated || current.nondisplay) continue;
+      // A null cell shows as a blank with the attribute in force: the rest of an underlined or
+      // reverse image area that the host filled with nulls is underlined or reversed too,
+      // inside a field or not. A field's own attribute ends with the field: the engine puts a
+      // normal attribute after it when the host defines the field (DataStreamProcessor.startField).
+      if (current.nondisplay) continue;
       // Enhanced mode draws window borders as frames and selection indicators as widgets;
       // the characters the host sent for them stay hidden.
       if (enhanced && (this.windowBorderMask[i] === 1 || this.selectionMask[i] === 1)) continue;
@@ -677,17 +701,22 @@ export class Renderer {
       if (kind && current.color === 'green' && !current.reverse) fg = this.theme.colors[SYNTAX_COLORS[kind] ?? 'green'];
 
       const bg = this.theme.backgrounds?.[current.color] || '';
+      // Double-byte beta: both cells of a double-byte character are filled before its glyph.
+      const fill = backgroundCells(s.text, i);
+      // Reverse image swaps the pair: the text takes the background set beside the field's
+      // text, or the screen background when that one is blank.
+      const reverseText = bg || this.theme.background;
       if (current.reverse) {
         ctx.fillStyle = fg;
-        ctx.fillRect(x, y, this.cellW + 0.5, this.cellH);
+        if (fill > 0) ctx.fillRect(x, y, this.cellW * fill + 0.5, this.cellH);
       } else if (bg && ch !== NULL) {
         ctx.fillStyle = bg;
-        ctx.fillRect(x, y, this.cellW + 0.5, this.cellH);
+        if (fill > 0) ctx.fillRect(x, y, this.cellW * fill + 0.5, this.cellH);
       }
       // Enhanced mode replaces the underline of input fields with boxes; everything else
       // the host underlines (headings, protected fields) keeps its underline.
       if (current.underline && (!enhanced || this.boxedMask[i] !== 1)) {
-        ctx.fillStyle = current.reverse ? this.theme.background : fg;
+        ctx.fillStyle = current.reverse ? reverseText : fg;
         ctx.fillRect(x, y + this.cellH - 2, this.cellW + 0.5, 1);
       }
       if (current.columnSeparators && this.options.columnSeparators !== 'none' && (!enhanced || this.boxedMask[i] !== 1)) {
@@ -696,20 +725,25 @@ export class Renderer {
         else ctx.fillRect(x, y + this.cellH - 2, 1, 1);
       }
       const hidden = current.blink && this.options.blinkText === 'blink' && !this.blinkOn;
-      if (ch !== NULL && ch !== ' ' && !hidden) {
+      if (ch !== NULL && ch !== ' ' && ch !== WIDE_CONT && !hidden && !isContinuation(s.text, i)) {
+        // Double-byte beta: a double-byte character is one glyph across two cells.
+        const glyph = wideGlyphAt(s.text, i);
+        const shown = glyph ?? ch;
+        const span = glyph ? this.cellW * 2 : undefined;
         const onBox = selectedMask?.[i] === 1;
-        ctx.fillStyle = current.reverse ? this.theme.background : onBox ? selectionFg : fg;
+        ctx.fillStyle = current.reverse ? reverseText : onBox ? selectionFg : fg;
         if (glow && !onBox) {
           ctx.shadowColor = this.theme.enhanced.glowColor || fg;
           ctx.shadowBlur = this.theme.enhanced.glowStrength;
-          ctx.fillText(ch, x, y + this.cellH / 2);
+          ctx.fillText(shown, x, y + this.cellH / 2, span);
           ctx.shadowBlur = 0;
         }
-        ctx.fillText(ch, x, y + this.cellH / 2);
+        ctx.fillText(shown, x, y + this.cellH / 2, span);
       }
     }
 
     if (this.options.underlineUrls) this.drawUrlUnderlines();
+    this.drawGridLines();
     this.drawWatermark(w, h);
     if (this.options.demoMode) this.drawDemo(w, h);
 
@@ -735,21 +769,61 @@ export class Renderer {
       const x = this.x(col);
       const y = this.y(row);
       ctx.fillStyle = this.theme.cursor;
+      const cursorGlyph = wideGlyphAt(s.text, row * cols + col);
+      const cursorW = cursorGlyph ? this.cellW * 2 : this.cellW;
       if (this.options.cursorStyle === 'underline') {
-        ctx.fillRect(x, y + this.cellH - 3, this.cellW + 0.5, 2);
+        ctx.fillRect(x, y + this.cellH - 3, cursorW + 0.5, 2);
       } else {
-        ctx.fillRect(x, y, this.cellW + 0.5, this.cellH);
+        ctx.fillRect(x, y, cursorW + 0.5, this.cellH);
         const idx = row * cols + col;
-        const ch = s.text.charAt(idx);
-        if (ch !== ' ' && ch !== NULL && !this.attributeAt(idx).nondisplay) {
+        const ch = cursorGlyph ?? s.text.charAt(idx);
+        if (ch !== ' ' && ch !== NULL && ch !== WIDE_CONT && !this.attributeAt(idx).nondisplay) {
           ctx.fillStyle = this.theme.background;
-          ctx.fillText(ch, x, y + this.cellH / 2);
+          ctx.fillText(ch, x, y + this.cellH / 2, cursorGlyph ? cursorW : undefined);
         }
       }
     }
 
     // The rule line goes on top so it is always visible.
     this.drawRuleLine(w, h);
+  }
+
+  /**
+   * Grid lines of a double-byte display (DDS GRDLIN, GRDBOX): on the borders of the character
+   * positions, over the text. All in one colour, the palette's blue, as the IBM clients draw
+   * them whatever colour the display file names; the line type (solid, thick, double, dotted,
+   * dashed) is the host's.
+   */
+  private drawGridLines(): void {
+    const runs = this.screen?.grid;
+    if (!runs?.length) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.strokeStyle = this.theme.colors.blue;
+    ctx.lineCap = 'butt';
+    for (const r of runs) {
+      const along = r.side === 0 || r.side === 1;
+      const far = r.side === 1 || r.side === 3;
+      const width = r.style === 1 || r.style === 9 ? 2 : 1;
+      const double = r.style === 2 || r.style === 10;
+      ctx.lineWidth = width;
+      ctx.setLineDash(r.style === 3 ? [1, 2] : r.style >= 8 ? [5, 3] : []);
+      // The line lies just inside the border it belongs to; a double line has its twin two pixels further in.
+      for (const inset of double ? [width / 2, width / 2 + 2] : [width / 2]) {
+        ctx.beginPath();
+        if (along) {
+          const y = far ? this.y(r.row + 1) - inset : this.y(r.row) + inset;
+          ctx.moveTo(this.x(r.col), y);
+          ctx.lineTo(this.x(r.col + r.length), y);
+        } else {
+          const x = far ? this.x(r.col + 1) - inset : this.x(r.col) + inset;
+          ctx.moveTo(x, this.y(r.row));
+          ctx.lineTo(x, this.y(r.row + r.length));
+        }
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   /** Scroll bars: the host's (Define Scroll Bar Field) or the synthetic subfile ones. */
@@ -1247,20 +1321,25 @@ export class Renderer {
 
   extendSelection(row: number, col: number): void {
     if (!this.anchor) return;
-    this.selection = {
+    this.selection = this.wholeWide({
       row1: Math.min(this.anchor.row, row),
       col1: Math.min(this.anchor.col, col),
       row2: Math.max(this.anchor.row, row),
       col2: Math.max(this.anchor.col, col),
-    };
+    });
     this.draw();
   }
 
   /** Selects cells col1..col2 (inclusive) on a row, e.g. a double-clicked word. */
   selectRange(row: number, col1: number, col2: number): void {
     this.anchor = undefined;
-    this.selection = { row1: row, col1, row2: row, col2 };
+    this.selection = this.wholeWide({ row1: row, col1, row2: row, col2 });
     this.draw();
+  }
+
+  /** A selection never cuts a double-byte character in two (beta). */
+  private wholeWide(r: { row1: number; col1: number; row2: number; col2: number }): { row1: number; col1: number; row2: number; col2: number } {
+    return this.screen ? wholeWideCharacters(this.screen, r) : r;
   }
 
   endSelection(): void {
@@ -1298,16 +1377,6 @@ export class Renderer {
     const s = this.screen;
     if (!s) return '';
     const r = this.selection ?? { row1: 0, col1: 0, row2: s.rows - 1, col2: s.cols - 1 };
-    const lines: string[] = [];
-    for (let row = r.row1; row <= r.row2; row++) {
-      let line = '';
-      for (let col = r.col1; col <= r.col2; col++) {
-        const idx = row * s.cols + col;
-        const ch = s.text.charAt(idx);
-        line += ch === NULL || this.attributeAt(idx).nondisplay ? ' ' : ch;
-      }
-      lines.push(trimTrailing ? line.trimEnd() : line);
-    }
-    return lines.join('\n');
+    return cellsText(s, r, (idx) => this.attributeAt(idx).nondisplay, trimTrailing);
   }
 }

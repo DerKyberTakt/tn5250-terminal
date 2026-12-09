@@ -9,9 +9,11 @@ import {
   buildRecord,
   parseRecord,
 } from './gds';
+import { DBCS_TERMINAL_TYPE, DbcsDecoder, dbcsEnvironment, type DbcsTables } from './dbcs';
 import { Keyboard } from './keyboard';
 import { detectPcCommand, type PcCommandRequest } from './pco';
 import { Screen } from './screen';
+import { parseStartupResponse, type StartupResponse } from './startupResponse';
 import { TerminalState } from './state';
 import { TelnetSession } from './telnet';
 import type { KeyAction } from '../shared/keymap';
@@ -28,6 +30,16 @@ export interface SessionOptions {
   typeAhead?: boolean;
   /** Answer the host's Query as an enhanced-interface device (GUI windows drawn by the terminal). Default on. */
   enhanced?: boolean;
+  /**
+   * Double-byte display (beta): the tables of the host code page `codePage` (930, 939, 1399,
+   * 933, 1364, 935, 1388, 937 or 1371). The session then announces IBM-5555-C01 (for both
+   * screen sizes), sends IBMIGCFEAT and the keyboard values, tells the host in the Query reply
+   * what it can do (double-byte text, the graphic data type, grid lines, 27 x 132 when
+   * `screenSize` asks for it), and reads and types SO ... SI text.
+   */
+  dbcs?: DbcsTables;
+  /** Kerberos services token for automatic sign-on (IBMTICKET, RFC 4777 section 6). */
+  kerberosTicket?: Uint8Array;
 }
 
 /** Most keys kept while the keyboard is locked; ACS keeps a similar small buffer. */
@@ -56,6 +68,8 @@ export interface SessionEvents {
    * once the command was run (or refused). False shows the host's fallback screen.
    */
   pcCommand?(request: PcCommandRequest): boolean;
+  /** The host answered the device negotiation with a Startup Response Record (asked for with a Kerberos ticket). */
+  startupResponse?(response: StartupResponse): void;
 }
 
 /**
@@ -83,18 +97,28 @@ export class Session5250 {
   /** While a screen is published: the page key it answers. */
   private paged: 1 | -1 | 0 = 0;
 
+  /** Double-byte beta: set when the session was given tables and a known double-byte code page. */
+  readonly dbcs: DbcsDecoder | undefined;
+  /** A Kerberos ticket goes out with this session, so the host answers with a Startup Response Record. */
+  private readonly expectsStartupResponse: boolean;
+
   constructor(
     options: SessionOptions,
     private readonly events: SessionEvents,
   ) {
-    this.codePage = CodePage.get(options.codePage ?? 37);
-    this.terminalType = options.screenSize === '27x132' ? 'IBM-3477-FC' : 'IBM-3179-2';
+    const environment = options.dbcs ? dbcsEnvironment(options.codePage ?? 0, options.keyboardType ?? '') : undefined;
+    this.dbcs = options.dbcs && environment ? new DbcsDecoder(options.codePage as number, options.dbcs) : undefined;
+    this.codePage = this.dbcs ? this.dbcs.codePage : CodePage.get(options.codePage ?? 37);
+    this.screen.dbcs = this.dbcs;
+    const wide = options.screenSize === '27x132';
+    this.terminalType = this.dbcs ? DBCS_TERMINAL_TYPE : wide ? 'IBM-3477-FC' : 'IBM-3179-2';
     this.deviceName = options.deviceName ?? '';
+    this.expectsStartupResponse = options.kerberosTicket !== undefined;
     this.typeAhead = options.typeAhead ?? true;
     this.processor = new DataStreamProcessor(
       this.screen,
       this.state,
-      { terminalType: this.terminalType, enhanced: options.enhanced ?? true },
+      { terminalType: this.terminalType, enhanced: options.enhanced ?? true, dbcs: this.dbcs !== undefined, wide },
       this.codePage,
       { alarm: () => this.events.alarm?.(), trace: this.events.trace ? (l) => this.events.trace?.(l) : undefined },
     );
@@ -107,6 +131,8 @@ export class Session5250 {
         deviceName: options.deviceName ?? '',
         codePage: this.codePage.ccsid,
         keyboardType: options.keyboardType ?? '',
+        dbcs: this.dbcs ? environment : undefined,
+        kerberosTicket: options.kerberosTicket,
       },
       {
         send: (bytes, forTrace) => this.events.send(bytes, forTrace),
@@ -120,6 +146,11 @@ export class Session5250 {
     );
   }
 
+  /** What this session announced to the host (terminal type and NEW-ENVIRON variables), for a trace. */
+  negotiation(): string[] {
+    return [...this.telnet.announced];
+  }
+
   feed(bytes: Uint8Array): void {
     this.telnet.feed(bytes);
   }
@@ -128,7 +159,9 @@ export class Session5250 {
   press(action: KeyAction): void {
     if (action === 'reset') this.queue = [];
     if (!IMMEDIATE_ACTIONS.has(action) && this.enqueue({ kind: 'press', action })) return;
+    const from = this.screen.cursor;
     this.pressNow(action);
+    this.screen.snapCursor(from);
     this.notify();
   }
 
@@ -164,6 +197,7 @@ export class Session5250 {
         return;
       }
       this.screen.cursor = addr;
+      this.screen.snapCursor(addr + 1);
       this.state.cursorPastEnd = false;
       this.state.autoAdvanced = false;
       // Pointer use outside an open pull-down: the host asked for its cancel AID.
@@ -190,7 +224,9 @@ export class Session5250 {
   /** Types text into the current field. */
   type(text: string): void {
     if (this.enqueue({ kind: 'type', text })) return;
+    const from = this.screen.cursor;
     this.keyboard.type(text);
+    this.screen.snapCursor(from);
     this.notify();
   }
 
@@ -283,6 +319,13 @@ export class Session5250 {
   }
 
   private onRecord(bytes: Uint8Array): void {
+    // Only a session that asked for the record (IBMSENDCONFREC=YES goes with the ticket) looks for it.
+    const startup = this.expectsStartupResponse ? parseStartupResponse(bytes) : undefined;
+    if (startup) {
+      if (startup.device) this.deviceName = startup.device;
+      this.events.startupResponse?.(startup);
+      return;
+    }
     let record;
     try {
       record = parseRecord(bytes);
@@ -324,6 +367,7 @@ export class Session5250 {
       }
     }
     this.drainQueue();
+    this.screen.snapCursor(this.screen.cursor + 1);
     this.events.update?.();
     this.paged = 0;
   }

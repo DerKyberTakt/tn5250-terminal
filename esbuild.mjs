@@ -21,6 +21,18 @@ const extension = await esbuild.context({
   external: ['vscode'],
 });
 
+// The double-byte (beta) tables, one file per host code page, read only when a connection
+// asks for the double-byte display: the extension bundle stays small without them.
+const dbcsPages = [930, 939, 1399, 933, 1364, 935, 1388, 937, 1371];
+const dbcs = await esbuild.context({
+  ...common,
+  entryPoints: Object.fromEntries(dbcsPages.map((c) => [`cp${c}`, `src/engine/dbcs/cp${c}.generated.ts`])),
+  outdir: 'dist/dbcs',
+  format: 'cjs',
+  platform: 'node',
+  charset: 'utf8',
+});
+
 const webview = await esbuild.context({
   ...common,
   entryPoints: {
@@ -35,8 +47,8 @@ const webview = await esbuild.context({
 });
 
 if (watch) {
-  await Promise.all([extension.watch(), webview.watch()]);
+  await Promise.all([extension.watch(), dbcs.watch(), webview.watch()]);
 } else {
-  await Promise.all([extension.rebuild(), webview.rebuild()]);
-  await Promise.all([extension.dispose(), webview.dispose()]);
+  await Promise.all([extension.rebuild(), dbcs.rebuild(), webview.rebuild()]);
+  await Promise.all([extension.dispose(), dbcs.dispose(), webview.dispose()]);
 }

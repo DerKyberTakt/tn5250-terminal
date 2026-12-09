@@ -32,6 +32,14 @@ export interface TerminalSettings {
   codePage: number;
   /** KBDTYPE sent to the host with the workstation name (3 letters, e.g. USB); empty = the one IBM lists for the code page. */
   keyboardType: string;
+  /**
+   * Double-byte display (beta): announce IBM-5555-C01 (both screen sizes), send the language and the
+   * keyboard values, read SO ... SI text, draw double-byte characters over two cells. Typing
+   * double-byte text is not in this step. Off by default: nothing changes then.
+   */
+  dbcs: boolean;
+  /** The host code page of the double-byte language: 930, 939, 1399 (Japanese), 933, 1364 (Korean), 935, 1388 (Simplified Chinese), 937, 1371 (Traditional Chinese). */
+  dbcsCodePage: number;
   autoConnect: boolean;
   autoReconnect: boolean;
   connectTimeoutSeconds: number;
@@ -41,6 +49,14 @@ export interface TerminalSettings {
   /** Fill the Sign On screen with signonUser and the stored password. */
   autoSignon: boolean;
   signonUser: string;
+  /**
+   * Sign on with the Kerberos ticket of the PC logon (ACS "Use Kerberos principal name, no
+   * prompting"): no user ID or password; the host maps the principal to a user profile.
+   * The service principal (krbsvr400/<host>) is the host name as typed.
+   */
+  kerberosSignon: boolean;
+  /** Also try the CNAME target and the reverse DNS name of the host for the service principal. */
+  kerberosDnsLookup: boolean;
   /** Marks the session as a demo/test system: tilted watermark, coloured frame, tab prefix. */
   demoMode: boolean;
   demoLabel: string;
@@ -171,12 +187,16 @@ tabIcon: string;
   // Preferences
   mouseWheelPaging: boolean;
   typeAhead: boolean;
+  /** Answer the host's Query as an enhanced-interface (ENPTUI) display. Off: the host draws a plain character display (More... / Bottom, no GUI windows or scroll bars). Read at connect. */
+  enhancedInterface: boolean;
   alarm: boolean;
   keyClick: boolean;
   /** A short low tone when a key or a paste is refused (the ACS clicker's Error choice). */
   errorSound: boolean;
   /** What to do with PC commands the host sends through STRPCCMD (PC Organizer). */
   pcCommands: PcCommandPolicy;
+  /** Draw a scroll bar beside every subfile (More... / Bottom), not only the ones the host defines. */
+  subfileScrollBar: boolean;
 
   /** Key name -> action overrides on top of the ACS layout; null unbinds a key. */
   keymap: Record<string, KeyAction | null>;
@@ -199,6 +219,8 @@ export const SETTINGS_DEFAULTS: TerminalSettings = {
   screenSize: '24x80',
   codePage: 37,
   keyboardType: '',
+  dbcs: false,
+  dbcsCodePage: 930,
   autoConnect: true,
   autoReconnect: false,
   connectTimeoutSeconds: 15,
@@ -206,6 +228,8 @@ export const SETTINGS_DEFAULTS: TerminalSettings = {
   keepAlive: true,
   autoSignon: false,
   signonUser: '',
+  kerberosSignon: false,
+  kerberosDnsLookup: false,
   demoMode: false,
   demoLabel: 'DEMO',
   demoColor: '#ff9f1c',
@@ -312,10 +336,12 @@ tabIcon: '',
 
   mouseWheelPaging: true,
   typeAhead: true,
+  enhancedInterface: true,
   alarm: true,
   keyClick: false,
   errorSound: false,
   pcCommands: 'ask',
+  subfileScrollBar: false,
 
   keymap: {},
   keyWarningsIgnored: [],
@@ -395,9 +421,12 @@ export const CONNECTION_FIELDS = [
   'screenSize',
   'codePage',
   'keyboardType',
+  'dbcs',
+  'dbcsCodePage',
   'connectTimeoutSeconds',
   'keepAlive',
   'typeAhead',
+  'enhancedInterface',
   'autoReconnect',
   'inactivityTimeoutMinutes',
   'alarm',
@@ -419,9 +448,12 @@ export const CONNECTION_FIELD_LABELS: Record<ConnectionField, string> = {
   screenSize: 'Screen Size',
   codePage: 'Host Code Page',
   keyboardType: 'Keyboard type',
+  dbcs: 'Double-byte display (beta)',
+  dbcsCodePage: 'Double-byte host code page',
   connectTimeoutSeconds: 'Connection Timeout',
   keepAlive: 'Keep-Alive',
   typeAhead: 'Type-ahead',
+  enhancedInterface: 'Enhanced interface (ENPTUI)',
   autoReconnect: 'Auto-Reconnect',
   inactivityTimeoutMinutes: 'Inactivity Timeout',
   alarm: 'Sound alarm',

@@ -1,6 +1,7 @@
 import { ATTR_NORMAL, decodeAttribute, isAttribute } from '../engine/attributes';
 import type { KeyAction } from './keymap';
 import type { ScreenSnapshot } from './protocol';
+import { WIDE_CONT, isContinuation, wideGlyphAt } from './wide';
 
 const NULL = '\u0000';
 
@@ -132,23 +133,81 @@ export function wordAt(line: string, col: number): { text: string; start: number
   return { text: line.slice(a, b), start: a };
 }
 
+type ClickRange = { start: number; end: number };
+type ClickField = { col: number; length: number };
+
+function clipToField(start: number, end: number, field?: ClickField): ClickRange {
+  if (!field) return { start, end };
+  return { start: Math.max(start, field.col), end: Math.min(end, field.col + field.length - 1) };
+}
+
 /**
- * What a double-click at `col` selects on a row (inclusive columns): the word under the
- * pointer, clipped to the input field it sits in; a blank inside an input field selects
- * the field's run on that row; a blank anywhere else selects nothing.
+ * What a triple-click at `col` selects on a row (inclusive columns): everything between the
+ * blanks around the pointer, quotes and punctuation included, clipped to the input field it
+ * sits in; a blank inside an input field selects the field's run on that row; a blank
+ * anywhere else selects nothing.
  */
-export function doubleClickRange(line: string, col: number, field?: { col: number; length: number }): { start: number; end: number } | undefined {
+export function tripleClickRange(line: string, col: number, field?: ClickField): ClickRange | undefined {
   if (line.charAt(col) !== ' ' && col < line.length) {
     const w = wordAt(line, col);
-    let start = w.start;
-    let end = w.start + w.text.length - 1;
-    if (field) {
-      start = Math.max(start, field.col);
-      end = Math.min(end, field.col + field.length - 1);
-    }
-    return { start, end };
+    return clipToField(w.start, w.start + w.text.length - 1, field);
   }
   return field ? { start: field.col, end: field.col + field.length - 1 } : undefined;
+}
+
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
+/**
+ * The quoted strings on a row: the columns of the opening and the closing quote. A quote
+ * opens a string when no letter or digit stands before it, and closes it when none follows,
+ * so the apostrophe in "don't" or "user's" is neither; a doubled quote inside the string
+ * ('it''s') belongs to it. A quote with no partner on the row is plain text.
+ */
+export function quotedSpans(line: string): Array<{ open: number; close: number }> {
+  const out: Array<{ open: number; close: number }> = [];
+  for (let i = 0; i < line.length; i++) {
+    const q = line.charAt(i);
+    if (q !== "'" && q !== '"') continue;
+    if (i > 0 && WORD_CHAR.test(line.charAt(i - 1))) continue;
+    let j = i + 1;
+    for (; j < line.length; j++) {
+      if (line.charAt(j) !== q) continue;
+      if (line.charAt(j + 1) === q) {
+        j += 1;
+        continue;
+      }
+      if (j + 1 < line.length && WORD_CHAR.test(line.charAt(j + 1))) continue;
+      break;
+    }
+    if (j >= line.length) continue;
+    out.push({ open: i, close: j });
+    i = j;
+  }
+  return out;
+}
+
+/** Punctuation that ends a word without being part of it: `ABC;` `ABC,` `Enter.` `Name:`. */
+const TRAILING = /[;,.:]+$/;
+
+/**
+ * What a double-click at `col` selects on a row (inclusive columns): inside a quoted string,
+ * the text between the quotes without the quotes; otherwise the word under the pointer
+ * without the punctuation that ends it. Both are clipped to the input field the pointer sits
+ * in. On a blank it selects what the triple-click does: the field's run inside an input
+ * field, nothing elsewhere. The triple-click selects the word with everything around it.
+ */
+export function doubleClickRange(line: string, col: number, field?: ClickField): ClickRange | undefined {
+  if (line.charAt(col) === ' ' || col >= line.length) return tripleClickRange(line, col, field);
+  const span = quotedSpans(line).find((s) => col >= s.open && col <= s.close);
+  if (span && span.close > span.open + 1) {
+    const inner = clipToField(span.open + 1, span.close - 1, field);
+    if (inner.start <= inner.end) return inner;
+  }
+  const w = wordAt(line, col);
+  const text = w.text.replace(TRAILING, '');
+  const bare = clipToField(w.start, w.start + text.length - 1, field);
+  if (text.length > 0 && bare.start <= bare.end) return bare;
+  return tripleClickRange(line, col, field);
 }
 
 export interface UrlHit {
@@ -301,4 +360,55 @@ export function detectSubfiles(s: Pick<ScreenSnapshot, 'rows' | 'cols' | 'text' 
     row = row + 1;
   }
   return out;
+}
+
+/** A rectangle of cells, inclusive. */
+export interface CellRect {
+  row1: number;
+  col1: number;
+  row2: number;
+  col2: number;
+}
+
+/**
+ * Widens a rectangle so that it does not cut a double-byte character (beta): a left edge on the
+ * second cell of one moves to its first cell, a right edge on the first cell moves to the second.
+ */
+export function wholeWideCharacters(s: Pick<ScreenSnapshot, 'rows' | 'cols' | 'text'>, r: CellRect): CellRect {
+  let { col1, col2 } = r;
+  if (isContinuation(s.text, r.row1 * s.cols + col1) && col1 > 0) col1 -= 1;
+  // Each row has its own edge: the widest right edge wins, so a character on any row is whole.
+  for (let row = r.row1; row <= r.row2; row++) {
+    if (col2 + 1 < s.cols && wideGlyphAt(s.text, row * s.cols + col2) !== undefined) {
+      col2 += 1;
+      break;
+    }
+  }
+  for (let row = r.row1; row <= r.row2; row++) {
+    if (col1 > 0 && isContinuation(s.text, row * s.cols + col1)) {
+      col1 -= 1;
+      break;
+    }
+  }
+  return { row1: r.row1, row2: r.row2, col1, col2 };
+}
+
+/**
+ * The text of the cells of a rectangle, one line per row, as Copy puts it on the clipboard:
+ * nulls and non-display cells are blanks, the second cell of a double-byte character adds
+ * nothing (a double-byte character is copied once), and trailing blanks are dropped on request.
+ */
+export function cellsText(s: Pick<ScreenSnapshot, 'cols' | 'text'>, r: CellRect, nondisplay: (idx: number) => boolean, trimTrailing = true): string {
+  const lines: string[] = [];
+  for (let row = r.row1; row <= r.row2; row++) {
+    let line = '';
+    for (let col = r.col1; col <= r.col2; col++) {
+      const idx = row * s.cols + col;
+      const ch = s.text.charAt(idx);
+      if (ch === WIDE_CONT) continue;
+      line += ch === NULL || nondisplay(idx) ? ' ' : ch;
+    }
+    lines.push(trimTrailing ? line.trimEnd() : line);
+  }
+  return lines.join('\n');
 }

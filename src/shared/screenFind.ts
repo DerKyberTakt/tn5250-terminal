@@ -1,3 +1,5 @@
+import { WIDE_CONT, wideGlyphAt } from './wide';
+
 /** One place the search text appears on the screen: a run of cells on one row. */
 export interface FindMatch {
   row: number;
@@ -22,6 +24,8 @@ export function findMatches(rows: readonly string[], query: string, options: Fin
   const out: FindMatch[] = [];
   const length = query.length;
   if (length === 0) return out;
+  // Double-byte beta: a screen with double-byte characters is searched by character, not by cell.
+  if (rows.some(hasWide)) return findWide(rows, query, options);
   const cellsOf = (s: string): string[] => (options.matchCase ? s.split('') : s.split('').map(fold));
   const q = cellsOf(query);
   rows.forEach((line, row) => {
@@ -35,6 +39,49 @@ export function findMatches(rows: readonly string[], query: string, options: Fin
         col += length;
       } else {
         col++;
+      }
+    }
+  });
+  return out;
+}
+
+const hasWide = (line: string): boolean => line.includes(WIDE_CONT) || /[\ud800-\udbff]/.test(line);
+
+/**
+ * The search on a screen that holds double-byte characters: a character is one unit however many
+ * cells it covers (the second cell, WIDE_CONT, is skipped), and a match covers the cells of
+ * its characters. Single-cell characters behave as in findMatches.
+ */
+function findWide(rows: readonly string[], query: string, options: FindOptions): FindMatch[] {
+  const out: FindMatch[] = [];
+  const q = Array.from(query).map((c) => (options.matchCase ? c : fold(c)));
+  rows.forEach((line, row) => {
+    const chars: Array<{ ch: string; col: number; width: number }> = [];
+    let col = 0;
+    while (col < line.length) {
+      const glyph = wideGlyphAt(line, col);
+      if (glyph !== undefined) {
+        chars.push({ ch: options.matchCase ? glyph : fold(glyph), col, width: 2 });
+        col += 2;
+      } else if (line.charAt(col) === WIDE_CONT) {
+        col += 1;
+      } else {
+        const c = line.charAt(col);
+        chars.push({ ch: options.matchCase ? c : fold(c), col, width: 1 });
+        col += 1;
+      }
+    }
+    let k = 0;
+    while (k + q.length <= chars.length) {
+      let m = 0;
+      while (m < q.length && chars[k + m]?.ch === q[m]) m++;
+      if (m === q.length) {
+        const first = chars[k] as { col: number };
+        const last = chars[k + q.length - 1] as { col: number; width: number };
+        out.push({ row, col: first.col, length: last.col + last.width - first.col });
+        k += q.length;
+      } else {
+        k++;
       }
     }
   });

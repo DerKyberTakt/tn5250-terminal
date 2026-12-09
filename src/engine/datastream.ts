@@ -66,6 +66,13 @@ export interface TerminalInfo {
    * stays behind. False only for tests of the plain reply.
    */
   enhanced?: boolean;
+  /**
+   * Double-byte beta (terminal type IBM-5555-C01): the Query reply carries device type 5555,
+   * model C01, byte 52 = B'010' (double-byte text and the graphic data type) and a grid line buffer.
+   */
+  dbcs?: boolean;
+  /** The session asked for 27 x 132. A double-byte display keeps its terminal type and says so in the Query reply. */
+  wide?: boolean;
 }
 
 /** Structured field types of class D9 that the enhanced interface brings. */
@@ -78,6 +85,9 @@ const WDSF_MOUSE_BUTTONS = 0x55;
 const WDSF_REMOVE_GUI_WINDOW = 0x59;
 const WDSF_REMOVE_GUI_SCROLL_BAR = 0x5b;
 const WDSF_REMOVE_ALL_GUI = 0x5f;
+/** Grid lines of a double-byte display (see grid.ts). */
+const WDSF_DRAW_GRID_LINES = 0x60;
+const WDSF_CLEAR_GRID_LINES = 0x61;
 
 /** Roll AIDs a scroll bar sends: toward the end (Roll Up / Roll Right) or back (Roll Down / Roll Left). */
 export const AID_ROLL_UP = 0xf5;
@@ -204,6 +214,8 @@ export class DataStreamProcessor {
         case CMD_READ_SCREEN:
         case CMD_READ_SCREEN_TO_PRINT:
           // Without an answer the host keeps the keyboard locked (X SYSTEM) after the Print key.
+          // The image holds what was typed into non-display fields: the trace copy blanks it.
+          this.secretRanges = this.nondisplayRanges();
           out.push({ opcode: OP_NOOP, data: this.screen.buffer.slice() });
           break;
         case CMD_READ_SCREEN_EXT:
@@ -497,6 +509,12 @@ export class DataStreamProcessor {
         break;
       case WDSF_REMOVE_GUI_SCROLL_BAR:
         this.screen.scrollBars = this.screen.scrollBars.filter((b) => b.addr !== this.addr);
+        break;
+      case WDSF_DRAW_GRID_LINES:
+        this.screen.grid.draw(data);
+        break;
+      case WDSF_CLEAR_GRID_LINES:
+        this.screen.grid.clearArea(data);
         break;
       case WDSF_REMOVE_ALL_GUI:
         while (this.screen.windows.length > 0) this.removeWindow();
@@ -862,6 +880,13 @@ export class DataStreamProcessor {
     const attr = r.u8();
     const declared = r.u16();
     this.put(attr);
+    // The display ends the field's attribute itself: the place after the field gets a normal
+    // attribute, which stays when the host later clears its format table. Seen on a host whose
+    // last input field of a line had nothing written after it: the reference client stops the
+    // underline with the field. Only an empty place is taken; an attribute or a character the
+    // host already put there stays, and whatever the host writes there next replaces it.
+    const after = this.addr + declared;
+    if (declared > 0 && after < this.screen.size && this.screen.buffer[after] === 0) this.screen.buffer[after] = ATTR_NORMAL;
     if (ffw !== undefined) {
       // The host names the length: a field never reaches past the end of the screen.
       const len = Math.min(declared, Math.max(0, this.screen.size - this.addr));
@@ -938,13 +963,37 @@ export class DataStreamProcessor {
     this.state.inputInhibited = 'error';
   }
 
+  /** Cell ranges [start, end) of the non-display fields of the screen (what a trace must not keep). */
+  private nondisplayRanges(): Array<[number, number]> {
+    const s = this.screen;
+    const out: Array<[number, number]> = [];
+    for (const f of s.fields) {
+      if ((f.attr & 0x07) !== 0x07) continue;
+      const start = Math.max(0, f.start);
+      const end = Math.min(s.size, f.end);
+      if (end > start) out.push([start, end]);
+    }
+    return out;
+  }
+
   private readScreenExtended(): Uint8Array {
     const s = this.screen;
     const out: number[] = [];
+    const hidden = new Uint8Array(s.size);
+    for (const [a, b] of this.nondisplayRanges()) hidden.fill(1, a, b);
+    const secret: Array<[number, number]> = [];
+    this.secretRanges = secret;
     for (let row = 0; row < s.rows; row++) {
       let end = (row + 1) * s.cols;
       while (end > row * s.cols && s.buffer[end - 1] === 0) end -= 1;
-      for (let i = row * s.cols; i < end; i++) out.push(s.buffer[i] as number);
+      for (let i = row * s.cols; i < end; i++) {
+        if (hidden[i]) {
+          const last = secret[secret.length - 1];
+          if (last && last[1] === out.length) last[1] += 1;
+          else secret.push([out.length, out.length + 1]);
+        }
+        out.push(s.buffer[i] as number);
+      }
       out.push(0xff);
     }
     return Uint8Array.from(out);
@@ -966,36 +1015,54 @@ export class DataStreamProcessor {
     // layers come from closing the windows on the live screen, which is put back after.
     const snapshot = { buffer: s.buffer.slice(), fields: s.fields, windows: s.windows };
     s.windows = s.windows.slice();
-    const layers: number[][] = [];
+    const layers: Array<{ bytes: number[]; secret: Array<[number, number]> }> = [];
     while (s.windows.length > 0) {
       const win = s.windows[s.windows.length - 1]!;
       const body = [0xd9, WDSF_CREATE_WINDOW, ...win.wdsf];
       const layer = [O_SBA, win.row + 1, win.col + 1, O_WDSF, ((body.length + 2) >> 8) & 0xff, (body.length + 2) & 0xff, ...body];
+      const layerSecret: Array<[number, number]> = [];
       for (let r = 0; r < win.rows; r++) {
         const a = s.addr(win.row + r, win.col);
         layer.push(O_SBA, win.row + r + 1, win.col + 1);
-        this.dumpCells(layer, a, a + win.cols);
+        this.dumpCells(layer, a, a + win.cols, layerSecret);
       }
-      layers.unshift(layer);
+      layers.unshift({ bytes: layer, secret: layerSecret });
       this.removeWindow();
     }
     out.push(O_SBA, 1, 1);
-    this.dumpCells(out, 0, s.size);
+    const secret: Array<[number, number]> = [];
+    this.dumpCells(out, 0, s.size, secret);
     s.buffer.set(snapshot.buffer);
     s.fields = snapshot.fields;
     s.windows = snapshot.windows;
-    for (const layer of layers) out.push(...layer);
+    for (const layer of layers) {
+      for (const [a, b] of layer.secret) secret.push([out.length + a, out.length + b]);
+      out.push(...layer.bytes);
+    }
+    // A double-byte display's grid lines belong to the picture: cleared, then drawn again.
+    if (this.info.dbcs) {
+      const fields = s.grid.empty ? [Uint8Array.from([0xd9, WDSF_DRAW_GRID_LINES, 0x01, 0x80, 0x00, 0x00, 0x00])] : s.grid.encode();
+      for (const body of fields) out.push(O_WDSF, ((body.length + 2) >> 8) & 0xff, (body.length + 2) & 0xff, ...body);
+    }
+    this.secretRanges = secret;
     out.push(O_IC, s.rowOf(s.cursor) + 1, s.colOf(s.cursor) + 1);
     return Uint8Array.from(out);
   }
 
   /** Appends the cells of [from, to) as WTD data, with a Start of Field order where a field begins. */
-  private dumpCells(out: number[], from: number, to: number): void {
+  private dumpCells(out: number[], from: number, to: number, secret?: Array<[number, number]>): void {
     const s = this.screen;
     const fieldsByAttr = new Map<number, Field>();
     for (const f of s.fields) fieldsByAttr.set(f.start - 1, f);
+    const hidden = new Uint8Array(s.size);
+    for (const [a, b] of this.nondisplayRanges()) hidden.fill(1, a, b);
     for (let i = from; i < to; i++) {
       const b = s.buffer[i] as number;
+      if (secret && hidden[i]) {
+        const last = secret[secret.length - 1];
+        if (last && last[1] === out.length) last[1] += 1;
+        else secret.push([out.length, out.length + 1]);
+      }
       const f = fieldsByAttr.get(i);
       if (f && isAttribute(b)) {
         out.push(O_SF, (f.ffw >> 8) & 0xff, f.ffw & 0xff);
@@ -1009,32 +1076,50 @@ export class DataStreamProcessor {
 
   /**
    * Query reply for WSF class D9 type 70. A plain terminal answers 61 bytes; an
-   * enhanced one 67. Byte 53 then says: pointer device available (bit 4), GUI-like
+   * enhanced one and a double-byte one 67. A double-byte display says in byte 52 that it shows
+   * double-byte text and knows the graphic data type (B'010'; with B'001' the host sends a
+   * graphic field as a DBCS-only one), and in bytes 61 and 62 that it has one grid line buffer
+   * and takes the grid line orders (IBM's Query 5250 API names these two bytes; without them
+   * the host sends no grid lines). Checked against an IBM i 7.5 host, 2026-12-08.
+   * Byte 53 then says: pointer device available (bit 4), GUI-like
    * characters available (bit 5) and enhanced user interface level 1 (bit 6); byte 54
    * bit 0 says level 2. Without bit 5 the host takes the display for a character one:
    * it still sends windows and selection fields, but a subfile with SFLEND(*SCRBAR)
    * gets More... / Bottom instead of a scroll bar.
    */
   queryReply(): Uint8Array {
-    const wide = this.info.terminalType.toUpperCase().startsWith('IBM-3477');
+    const dbcs = this.info.dbcs === true;
+    const wide = this.info.terminalType.toUpperCase().startsWith('IBM-3477') || (dbcs && this.info.wide === true);
     const ebcdicDigits = (s: string): number[] => Array.from(s, (c) => this.codePage.encode(c));
     const enhanced = this.info.enhanced === true;
-    const out = new Uint8Array(enhanced ? 67 : 61);
-    out.set([0x00, 0x00, 0x88, 0x00, enhanced ? 0x40 : 0x3a, 0xd9, 0x70, 0x80, 0x06, 0x00, 0x01, 0x01, 0x00], 0);
+    const long = enhanced || dbcs;
+    const out = new Uint8Array(long ? 67 : 61);
+    out.set([0x00, 0x00, 0x88, 0x00, long ? 0x40 : 0x3a, 0xd9, 0x70, 0x80, 0x06, 0x00, 0x01, 0x01, 0x00], 0);
     if (enhanced) {
       out[53] = 0x0e;
       out[54] = 0x80;
     }
     out[29] = 0x01;
-    out.set(ebcdicDigits(wide ? '3477' : '3179'), 30);
-    out[34] = 0x00;
-    out.set(ebcdicDigits(wide ? 'FC' : '02'), 35);
+    if (dbcs) {
+      // Device type 5555, model C01 (three characters, bytes 34-36).
+      out.set(ebcdicDigits('5555'), 30);
+      out.set(ebcdicDigits('C01'), 34);
+    } else {
+      out.set(ebcdicDigits(wide ? '3477' : '3179'), 30);
+      out[34] = 0x00;
+      out.set(ebcdicDigits(wide ? 'FC' : '02'), 35);
+    }
     out[37] = 0x02;
     out.set([0x00, 0x61, 0x50, 0x00], 40);
     out[44] = 0xff;
     out[45] = 0xff;
     out[49] = 0x7b;
     out[50] = wide ? 0x31 : 0x11;
+    if (dbcs) {
+      out[52] = 0x40;
+      out[61] = 0x01;
+      out[62] = 0x01;
+    }
     return out;
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ScreenSnapshot, SnapshotField } from '../../src/shared/protocol';
-import { detectSeu, highlightLines, highlightScreen, languageFromContent, languageFromFile, languageFromFormatLine, Tok, type SourceLang } from '../../src/shared/sourceHighlight';
+import { detectLanguage, detectSeu, hasHighlighter, highlightLines, highlightScreen, languageFromContent, languageFromFile, languageFromFormatLine, Tok, type SourceLang } from '../../src/shared/sourceHighlight';
 
 /** Token kind of the first character of `needle` in line `text`. */
 function kindOf(lang: SourceLang, text: string, needle: string, lines: string[] = [text]): number {
@@ -151,12 +151,16 @@ describe('language detection', () => {
     expect(languageFromFile('QCLSRC')).toBe('cl');
     expect(languageFromFile('QDDSSRC')).toBe('dds');
     expect(languageFromFile('QSQLSRC')).toBe('sql');
-    expect(languageFromFile('QCMDSRC')).toBe('cl');
+    expect(languageFromFile('QCMDSRC')).toBe('cmd');
     expect(languageFromFile('H')).toBe('c');
     expect(languageFromFile('SYS')).toBe('c');
     expect(languageFromFile('QCSRC')).toBe('c');
     expect(languageFromFile('QCPPSRC')).toBe('c');
     expect(languageFromFile('MYSRC')).toBeUndefined();
+    expect(languageFromFile('QUDFSRC')).toBeUndefined();
+    expect(languageFromFile('CLIENTS')).toBeUndefined();
+    expect(languageFromFile('QCBLLESRC')).toBe('cobol');
+    expect(languageFromFile('QPNLSRC')).toBe('uim');
   });
   it("uses SEU's format line", () => {
     expect(languageFromFormatLine(' FMT H  HKeywords++++++++++++++++++++++++++++++')).toBe('rpg');
@@ -168,8 +172,8 @@ describe('language detection', () => {
   it('falls back to the content', () => {
     expect(languageFromContent(['             PGM', '             DCL        VAR(&A) TYPE(*CHAR)'], 1)).toBe('cl');
     expect(languageFromContent([col(6, 'A          R REC1'), col(6, 'A            FLD1          10A')], 1)).toBe('dds');
-    expect(languageFromContent(['     C                   EVAL      X = 1'], 1)).toBe('rpg');
-    expect(languageFromContent(['select * from t'], 1)).toBe('sql');
+    expect(languageFromContent(['     C                   EVAL      X = 1', '     C                   DSPLY                   MSG'], 1)).toBe('rpg');
+    expect(languageFromContent(['select * from t'], 1)).toBeUndefined(); // one line is too little
     expect(languageFromContent(['#include <stdio.h>', 'typedef struct {', '  int a;', '} T;'], 1)).toBe('c');
   });
   it('gives no language for text it cannot place', () => {
@@ -259,5 +263,158 @@ describe('SEU screen detection', () => {
     const plain = { ...s, text: ' '.repeat(80) + s.text.slice(80) };
     expect(detectSeu(plain)).toBeUndefined();
     expect(highlightScreen(plain)).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Evidence-based detection (issue #7: SQL UDF source in QUDFSRC was coloured as RPG)
+
+const FIXED_RPG = [
+  '     H DFTACTGRP(*NO) ACTGRP(*NEW)',
+  '     FORDERS    IF   E           K DISK',
+  '     D total           S              9P 2',
+  '     C                   EVAL      total = 0',
+  '     C                   CHAIN     orderno       ORDERS',
+  '     C                   SETON                                        LR',
+];
+const FREE_RPG = ['**FREE', 'ctl-opt dftactgrp(*no);', 'dcl-s total packed(9:2) inz(0);', 'total += 1;', '*inlr = *on;'];
+const CL_SRC = ['             PGM        PARM(&P1)', '             DCL        VAR(&P1) TYPE(*CHAR) LEN(10)', "             CHGVAR     VAR(&P1) VALUE('X')", "             SNDPGMMSG  MSG('done')", '             ENDPGM'];
+const SQL_UDF = [
+  'CREATE OR REPLACE FUNCTION mylib.cube_it (n INTEGER)',
+  '  RETURNS INTEGER',
+  '  LANGUAGE SQL',
+  '  DETERMINISTIC',
+  '  BEGIN',
+  '    DECLARE r INTEGER;',
+  '    SET r = n * n * n;',
+  '    RETURN r;',
+  '  END',
+];
+const SQL_UDTF = ['CREATE FUNCTION mylib.pick (k INTEGER)', '  RETURNS TABLE (id INTEGER, label VARCHAR(20))', '  LANGUAGE SQL', '  RETURN SELECT id, label', '    FROM mylib.things', '    WHERE id = k;'];
+const DDS_SRC = [
+  '     A          R CUSTREC',
+  "     A            CUSTNO         7S 0       TEXT('Customer')",
+  "     A            NAME          30A         COLHDG('Name')",
+  '     A          K CUSTNO',
+];
+const C_SRC = ['#include <stdio.h>', '', 'int main(void) {', '  int i;', '  for (i = 0; i < 3; i++) {', '    printf("%d\\n", i);', '  }', '  return 0;', '}'];
+const COBOL_SRC = ['       IDENTIFICATION DIVISION.', '       PROGRAM-ID. DEMO.', '       DATA DIVISION.', '       WORKING-STORAGE SECTION.', '       01 WS-A PIC 9(4).'];
+const CMD_SRC = ["             CMD        PROMPT('Demo command')", '             PARM       KWD(NAME) TYPE(*CHAR) LEN(10) MIN(1)'];
+const REXX_SRC = ['/* REXX demo */', 'parse arg a b', 'say a b'];
+const UIM_SRC = [':PNLGRP.', ':HELP NAME=DEMO.', 'Demo help', ':EHELP.', ':EPNLGRP.'];
+const TEXT_SRC = ['Meeting notes for Monday.', 'Bring the report; we will talk about the plan.'];
+
+describe('detectLanguage: file name is a hint, content decides', () => {
+  it('names each language from content alone (user-named file, no hint)', () => {
+    expect(detectLanguage('MYSRC', undefined, FIXED_RPG, 1)).toBe('rpg');
+    expect(detectLanguage('MYSRC', undefined, FREE_RPG, 1)).toBe('rpg');
+    expect(detectLanguage('MYSRC', undefined, CL_SRC, 1)).toBe('cl');
+    expect(detectLanguage('MYSRC', undefined, SQL_UDF, 1)).toBe('sql');
+    expect(detectLanguage('MYSRC', undefined, SQL_UDTF, 1)).toBe('sql');
+    // A script that only drops things, behind a block of comments (the second sample of issue #7).
+    const SQL_SCRIPT = [
+      '',
+      '    -- NOTE: The array of object types',
+      '    --       is no longer used. The drop',
+      '    --       stays here as an example.',
+      '',
+      'BEGIN',
+      '  DECLARE CONTINUE HANDLER FOR SQLException',
+      '  BEGIN   END;  -- Empty works like MONMSG CPF0000',
+      '    DROP TYPE     MYLIB.ARR_OBJTYPE;',
+      '    DROP TRIGGER  MYLIB.COL_UPPER;',
+      'END;',
+    ];
+    expect(detectLanguage('QUDFSRC', undefined, SQL_SCRIPT, 1)).toBe('sql');
+    // The handler alone decides; two DROP statements with a comment do too.
+    expect(detectLanguage('MYSRC', undefined, ['  DECLARE EXIT HANDLER FOR SQLSTATE \'42704\''], 1)).toBe('sql');
+    expect(detectLanguage('MYSRC', undefined, ['--  clean up', 'DROP TABLE MYLIB.T1;', 'DROP VIEW MYLIB.V1;'], 1)).toBe('sql');
+    // One DROP, or prose that begins with the word, is not enough.
+    expect(detectLanguage('MYSRC', undefined, ['DROP TABLE MYLIB.T1;'], 1)).toBeUndefined();
+    expect(detectLanguage('MYSRC', undefined, ['Drop the old files first.', 'Alter nothing else.'], 1)).toBeUndefined();
+    expect(detectLanguage('MYSRC', undefined, DDS_SRC, 1)).toBe('dds');
+    expect(detectLanguage('MYSRC', undefined, C_SRC, 1)).toBe('c');
+    expect(detectLanguage('MYSRC', undefined, COBOL_SRC, 1)).toBe('cobol');
+    expect(detectLanguage('MYSRC', undefined, CMD_SRC, 1)).toBe('cmd');
+    expect(detectLanguage('MYSRC', undefined, REXX_SRC, 1)).toBe('rexx');
+    expect(detectLanguage('MYSRC', undefined, UIM_SRC, 1)).toBe('uim');
+  });
+  it('RPG with embedded SQL stays RPG', () => {
+    const lines = ['**FREE', 'dcl-s n int(10);', 'exec sql', '  select count(*) into :n', '  from mylib.things;'];
+    expect(detectLanguage('MYSRC', undefined, lines, 1)).toBe('rpg');
+    const fixed = ['     C/EXEC SQL', '     C+ SELECT COUNT(*) INTO :N FROM MYLIB.THINGS', '     C/END-EXEC', '     C                   EVAL      X = 1', '     C                   RETURN'];
+    expect(detectLanguage('MYSRC', undefined, fixed, 1)).toBe('rpg');
+  });
+  it('SQL UDF source in QUDFSRC is not RPG (issue #7)', () => {
+    expect(detectLanguage('QUDFSRC', undefined, SQL_UDF, 1)).toBe('sql');
+    const tricky = ['CREATE FUNCTION mylib.f (p INTEGER)', '  RETURNS INTEGER', '    FROM_X INTEGER', '  DETERMINISTIC', '  LANGUAGE SQL', '  RETURN p + 1;'];
+    expect(detectLanguage('QUDFSRC', undefined, tricky, 1)).toBe('sql');
+    expect(detectSeu(seuScreen('QUDFSRC', SQL_UDF))?.lang).toBe('sql');
+  });
+  it('C source in QUDFSRC is C, not RPG', () => {
+    expect(detectLanguage('QUDFSRC', undefined, C_SRC, 1)).toBe('c');
+  });
+  it('plain text and too-little content get nothing, in any user-named file', () => {
+    expect(detectLanguage('QUDFSRC', undefined, TEXT_SRC, 1)).toBeUndefined();
+    expect(detectLanguage('QUDFSRC', undefined, ['select * from t'], 1)).toBeUndefined();
+    expect(detectLanguage('QUDFSRC', undefined, ['  int a;'], 1)).toBeUndefined();
+    expect(detectLanguage('QUDFSRC', undefined, [], 1)).toBeUndefined();
+    // Words in column 6 that happen to be RPG spec letters are no evidence.
+    expect(detectLanguage('QUDFSRC', undefined, ['     Dear Sir,', '     Fine weather, Pete', '     Call me, Carl'], 1)).toBeUndefined();
+  });
+  it('mixed content gets nothing', () => {
+    const mixed = [...CL_SRC.slice(0, 2), ...SQL_UDF.slice(0, 2)];
+    expect(detectLanguage('QUDFSRC', undefined, mixed, 1)).toBeUndefined();
+  });
+  it('RPG in a user-named file is still RPG', () => {
+    expect(detectLanguage('QUDFSRC', undefined, FIXED_RPG, 1)).toBe('rpg');
+    expect(detectLanguage('QUDFSRC', undefined, FREE_RPG, 1)).toBe('rpg');
+  });
+  it('uses the hint when the content has nothing to say, but not against clear content', () => {
+    expect(detectLanguage('QRPGLESRC', undefined, FIXED_RPG, 1)).toBe('rpg');
+    expect(detectLanguage('QCLSRC', undefined, CL_SRC, 1)).toBe('cl');
+    expect(detectLanguage('QSQLSRC', undefined, ['-- a comment'], 1)).toBe('sql');
+    expect(detectLanguage('QRPGLESRC', undefined, SQL_UDF, 1)).toBe('sql');
+    expect(detectLanguage('QCLSRC', undefined, C_SRC, 1)).toBe('c');
+    expect(detectLanguage('QCSRC', undefined, FREE_RPG, 1)).toBe('rpg');
+    expect(detectLanguage('QDDSSRC', undefined, CL_SRC, 1)).toBe('cl');
+  });
+  it("trusts SEU's own format line", () => {
+    expect(detectLanguage('QUDFSRC', 'rpg', ['x'], 1)).toBe('rpg');
+  });
+  it('knows languages without a highlighter and leaves them uncoloured', () => {
+    for (const k of ['cobol', 'cmd', 'rexx', 'uim', 'text', undefined] as const) expect(hasHighlighter(k)).toBe(false);
+    expect(hasHighlighter('sql')).toBe(true);
+    const cob = seuScreen('QCBLLESRC', COBOL_SRC);
+    expect(detectSeu(cob)?.kind).toBe('cobol');
+    expect(detectSeu(cob)?.lang).toBeUndefined();
+    expect(highlightScreen(cob)).toBeUndefined();
+    const cmd = seuScreen('QCMDSRC', CMD_SRC);
+    expect(detectSeu(cmd)?.kind).toBe('cmd');
+    expect(highlightScreen(cmd)).toBeUndefined();
+    expect(highlightScreen(seuScreen('QUDFSRC', TEXT_SRC))).toBeUndefined();
+  });
+  it('colours a SQL UDF on the screen as SQL', () => {
+    const cells = highlightScreen(seuScreen('QUDFSRC', SQL_UDF)) as Uint8Array;
+    expect(cells[4 * 80 + 8]).toBe(Tok.Keyword); // CREATE
+  });
+});
+
+describe('detectLanguage: patterns that real members need', () => {
+  it('fixed-form RPG with a change marker such as 01< in columns 1-5', () => {
+    const lines = ['01<  C                   EVAL      x = 1', '01<  C                   MOVE      a             b', '01<  C                   ADD       1             n', '     C*'];
+    expect(detectLanguage('MYSRC', undefined, lines, 1)).toBe('rpg');
+  });
+  it('free-form RPG statements without a declaration in view', () => {
+    const lines = ['        if a <> *blank and b <> c;', '          done = *on;', '          leave;', '        endif;', '        x = %trim(%char(n));', '        exsr work;'];
+    expect(detectLanguage('MYSRC', undefined, lines, 1)).toBe('rpg');
+  });
+  it('DDS lines that carry only positions, constants or keywords', () => {
+    const lines = ["     A                                  2  5'Title text'", "     A                                  3  5'Another'", "     A                                  4  5'More text'", "     A                                      DSPATR(HI)", "     A                                  6  5'Last one'"];
+    expect(detectLanguage('MYSRC', undefined, lines, 1)).toBe('dds');
+  });
+  it('SQL and C statements are not mistaken for the new free-form RPG patterns', () => {
+    expect(detectLanguage('MYSRC', undefined, ['delete from t where a <> 1;', 'update t set a = 1;', 'delete from u;'], 1)).toBeUndefined();
+    expect(detectLanguage('MYSRC', undefined, ['int f(int a) {', '  if (a != 0) { return 1; }', '  return 0;', '}'], 1)).toBeUndefined();
   });
 });

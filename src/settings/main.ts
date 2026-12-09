@@ -2,6 +2,7 @@ import type { KeyAction } from '../shared/keymap';
 import { ACS_KEYMAP } from '../shared/keymap';
 import { KeyCapture } from './keyCapture';
 import { preserveScroll } from './scroll';
+import { hostLacks, rowShown, type HostKind } from './hostFields';
 import { KEYBOARD_LAYOUTS, MAIN_ROWS, NAV_ROWS, NUMPAD_ROWS, bindingsForCode, blockWidth, capLabel, capWidth, chordName, isLatched, keyFromCode, layoutById, mergePhysical, modsPrefix, nameUsesCode, primaryAcsKey, toggleCap, typesText, type ClickedChord, type KeyboardLayout, type KeyRow } from './visualKeyboard';
 import {
   COLOR_KEYS,
@@ -16,6 +17,10 @@ import {
 import type { AgentSettings, AgentStatus, HostToSettings, OpenTabInfo, SettingsToHost } from '../shared/settingsProtocol';
 import { buildDemoScreen } from '../engine/demoScreen';
 import { Renderer } from '../webview/renderer';
+import { ComboModel } from '../shared/comboModel';
+import { codePageOptions, keyboardOptions, type ListOption } from '../shared/listFilter';
+import { hostNls } from '../engine/nls';
+import { DBCS_LANGUAGES } from '../engine/dbcs';
 
 const vscode = acquireVsCodeApi();
 const app = document.getElementById('app') as HTMLDivElement;
@@ -191,6 +196,8 @@ type FieldSpec = { showIf?: Key; hideIf?: Key; showWhen?: [Key, string[]]; locke
   | { kind: 'range'; key: Key; label: string; min: number; max: number; step: number }
   | { kind: 'bool'; key: Key; label: string; note?: string }
   | { kind: 'select'; key: Key; label: string; options: Array<[string, string]> }
+  /** A drop-down you can type into (a combobox): word-start matching on the number, country and language words. */
+  | { kind: 'filterList'; key: Key; label: string; list: 'codePage' | 'keyboardType' }
   | { kind: 'color'; key: Key; label: string }
   /** A text colour with the background behind it (field colours). */
   | { kind: 'colorPair'; key: Key; bgKey: Key; label: string }
@@ -225,7 +232,7 @@ const HELP: Partial<Record<Key, string>> = {
   tls: 'Telnet sends everything in clear text. Telnet over TLS encrypts the session; the host must have the TLS telnet server started (usually port 992).',
   deviceName: 'Workstation (device) name requested from the host; blank lets the host assign QPADEVnnnn. Templates: &COMPN = computer name, &USERN = user name, * = a letter A-Z that differs for each open tab, = = a digit 0-9 per open tab. Example: USER*= gives USERA0 for the first tab and USERB1 for the second. If a name is already in use the tab automatically tries the next one.',
   screenSize: '24x80 negotiates an IBM-3179-2 terminal; 27x132 negotiates an IBM-3477-FC, which also shows 80-column screens.',
-  codePage: 'The EBCDIC code page the host reads your keystrokes with. Set it to the host\'s CCSID: DSPSYSVAL QCCSID, or the CCSID of your user profile, the same value an ACS session for this host uses. When it does not match, characters such as ! @ # [ ] { } | \\ ^ ~ arrive as other characters, so a password containing them fails with CPF1120 even though it is right, and each attempt counts toward QMAXSIGN. 037 United States, 273 Germany/Austria, 500 International, 1140-1149 the same with the euro sign.',
+  codePage: 'The EBCDIC code page the host reads your keystrokes with. Set it to the host\'s CCSID: DSPSYSVAL QCCSID, or the CCSID of your user profile, the same value an ACS session for this host uses. When it does not match, characters such as ! @ # [ ] { } | \\ ^ ~ arrive as other characters, so a password containing them fails with CPF1120 even though it is right, and each attempt counts toward QMAXSIGN. 037 United States, 273 Germany/Austria, 500 International, 1140-1149 the same with the euro sign. Open the list and type to find a page by its country, its language or its number.',
   autoConnect: 'Connect as soon as the tab opens. Off: the tab opens disconnected and you use TN5250: Reconnect.',
   autoReconnect: 'When the host closes the connection, reconnect automatically with increasing delays (2 s, 5 s, 10 s, 20 s, 30 s).',
   demoMode: 'Marks the session as a demo or test system: tilted label across the screen, coloured frame, label in the tab title and status line. Duplicate a connection and turn this on for the copy.',
@@ -236,6 +243,8 @@ const HELP: Partial<Record<Key, string>> = {
   keepAlive: 'Send TCP keep-alive probes so firewalls do not drop an idle session.',
   autoSignon: 'Fill the Sign On screen automatically: the user ID and the saved password below, then Enter. Works at every system password level because it types into the screen. Without it, the saved password is still used by the other tools (desktop app: IFS, SQL). If sign-on fails with CPF1120 and the password has characters like ! @ # [ ], check Host Code Page first: the host reads the password with its CCSID, and each failed attempt counts toward QMAXSIGN.',
   signonUser: 'The IBM i user profile for this session: typed on the Sign On screen by Bypass signon, and the account the saved password belongs to. Example: USER1.',
+  kerberosSignon: 'Sign on with the Kerberos ticket of your PC logon, as ACS "Use Kerberos principal name, no prompting" (ACS profiles with that option are imported with it). No password is stored or typed: the ticket for krbsvr400/<host> is requested on every connect (the service name is the host name as typed, so type the fully qualified name) and sent with the connection (IBMTICKET); the host checks it and maps your principal to a user profile through EIM. Needs Network Authentication Service and EIM on the host and QRMTSIGN *VERIFY or *SAMEPRF. When the host does not accept the ticket it shows the Sign On screen and the Output channel says why.',
+  kerberosDnsLookup: 'When the KDC has no ticket for the host name as typed, also try the target of its CNAME alias and the name its address resolves back to (reverse DNS), as needed for a short name or an IP address. Off by default: DNS answers are not authenticated, so with it on a spoofed DNS answer can choose which service the ticket is for.',
   verifyCertificate: 'Check that the host certificate is valid and matches the host name. Turn off for self-signed certificates on internal systems.',
   tlsClientAuth: 'Present a client certificate when the host requires one (ACS "Client Authentication"). EXPERIMENTAL: implemented per the TLS and IBM i telnet specifications but not yet verified against a host that enforces client certificates; report problems with the Output channel log.',
   tlsClientCert: 'PKCS#12 (.pfx/.p12) bundle, or the PEM certificate when using separate files.',
@@ -329,44 +338,23 @@ const HELP: Partial<Record<Key, string>> = {
   keyClick: 'Play a quiet click for every key press.',
   errorSound:
     'Play a short low tone when a key or a paste is refused: an operator error (X II), a key pressed while the keyboard is locked, Paste Next with nothing left, or a paste that did not fit (Paste Next pastes the rest). Like the Error choice of the ACS clicker.',
+  enhancedInterface:
+    'On (default): the display tells the host it is an enhanced 5250 display, so the host sends GUI windows, scroll bars beside subfiles, menu bars, pull-downs and push buttons. Off: the host treats it as a plain character display and shows More... / Bottom, with windows and menus as text. Takes effect the next time the session connects.',
   typeAhead:
     'Keys pressed while the keyboard is locked (X SYSTEM) are kept and replayed when the host unlocks it, so you can type the next screen before it appears. An error message or Reset discards them.',
   mouseWheelPaging: 'The mouse wheel presses Page Up and Page Down (Roll). Ctrl+wheel always zooms.',
+  subfileScrollBar:
+    'Off by default: only a scroll bar the host defines (SFLEND(*SCRBAR)) is drawn. On: the emulator also draws a scroll bar beside every list that shows More..., Bottom or + at its end, even when the display file asks for none. The thumb follows the pages the host has shown and can be dragged. A scroll bar the host defines itself is always shown and can also be dragged.',
   pcCommands:
     'Host programs can ask the PC to run a command (STRPCCMD, PC Organizer), usually START with a web address. Open links: http(s) links open in the browser at once, anything else asks first. Always ask: every command asks. Run everything: nothing asks, so the host (or anyone who controls it) can run any command on this PC. Off: the host shows its "PCO.EXE is not active" screen instead.',
-  keyboardType: 'The KBDTYPE the host is told with the workstation name (CRTDEVDSP keyboard type, 3 letters: USB US, AGB German, UKB UK, FAB French ...). Blank sends the type IBM lists for the host code page; set it when your country shares a code page with others (500, 277, 278, 284, 297).',
+  dbcs: 'Beta. Japanese, Korean and Chinese IBM i systems send double-byte text (between shift-out and shift-in bytes). On: the terminal announces IBM-5555-C01 (24x80 and 27x132), tells the host the language, draws double-byte characters across two cells and grid lines, and takes double-byte text from the system input method (IME) and from Paste in the DBCS field types J, E, O and G; the shift characters are put in for you. Tested against an IBM i 7.5 system and by a user in Japan; Korean and Chinese have had no native tester yet. Does something look or work wrong: File > Save Diagnostic Report… (desktop) or Save Trace (VS Code) after the session, in an issue on the project page.',
+  dbcsCodePage: 'The CCSID of the host’s double-byte language: 930, 939 (Latin), 1399 Japanese; 933, 1364 Korean; 935, 1388 Simplified Chinese; 937, 1371 Traditional Chinese. Find it with DSPSYSVAL QCCSID or the CCSID of your user profile. Beta.',
+  keyboardType: 'The KBDTYPE the host is told with the workstation name (CRTDEVDSP keyboard type, 3 letters: USB US, AGB German, UKB UK, FAB French ...). Automatic (the first entry, shown with its value) sends the type IBM lists for the host code page; pick another from the list of IBM keyboard types by country when your country shares a code page with others (500, 277, 278, 284, 297).',
   tlsCaFile: 'A PEM file with the certificate authority that signed the host certificate, for example the local CA of the IBM i Digital Certificate Manager. Checked together with the system root certificates.',
   tlsPinnedCertificate: 'The one host certificate this session accepts, by SHA-256 fingerprint. Filled in by "Trust this certificate" after a refused certificate; it then replaces the chain check for this session. Clear it to go back to the normal check, for example after the host got a new certificate.',
 };
 
 const YESNO = (key: Key, label: string, note?: string): FieldSpec => ({ kind: 'bool', key, label, note });
-const CODEPAGES: Array<[string, string]> = [
-  ['37', '037 United States'],
-  ['273', '273 Germany / Austria'],
-  ['277', '277 Denmark / Norway'],
-  ['278', '278 Finland / Sweden'],
-  ['280', '280 Italy'],
-  ['284', '284 Spain / Latin America'],
-  ['285', '285 United Kingdom'],
-  ['297', '297 France'],
-  ['500', '500 International'],
-  ['870', '870 Latin-2: Czech, Slovak, Polish, Hungarian, Croatian, Romanian ...'],
-  ['871', '871 Iceland'],
-  ['875', '875 Greece'],
-  ['1025', '1025 Cyrillic'],
-  ['1026', '1026 Turkey'],
-  ['1140', '1140 United States (euro)'],
-  ['1141', '1141 Germany (euro)'],
-  ['1142', '1142 Denmark / Norway (euro)'],
-  ['1143', '1143 Finland / Sweden (euro)'],
-  ['1144', '1144 Italy (euro)'],
-  ['1145', '1145 Spain (euro)'],
-  ['1146', '1146 United Kingdom (euro)'],
-  ['1147', '1147 France (euro)'],
-  ['1148', '1148 International (euro)'],
-  ['1149', '1149 Iceland (euro)'],
-  ['1153', '1153 Latin-2 (euro)'],
-];
 
 const whenEnhanced = (v: TerminalSettings): string | undefined => (v.uiMode === 'enhanced' ? 'Not used in the Enhanced screen style.' : undefined);
 const whenClassic = (v: TerminalSettings): string | undefined => (v.uiMode === 'classic' ? 'Not used in the Classic screen style.' : undefined);
@@ -383,8 +371,10 @@ const PAGES: Array<{ id: string; title: string; group: string; fields: FieldSpec
       { kind: 'select', key: 'tls', label: 'Protocol', options: [['false', 'Telnet'], ['true', 'Telnet over TLS (telnet-ssl, usually port 992)']] },
       { kind: 'text', key: 'deviceName', label: 'Workstation ID', placeholder: 'blank = assigned by the host' },
       { kind: 'select', key: 'screenSize', label: 'Screen Size', options: [['24x80', '24x80 (IBM-3179-2)'], ['27x132', '27x132 (IBM-3477-FC)']] },
-      { kind: 'select', key: 'codePage', label: 'Host Code Page', options: CODEPAGES },
-      { kind: 'text', key: 'keyboardType', label: 'Keyboard type', placeholder: 'blank = from the code page (USB, AGB, UKB ...)' },
+      { kind: 'filterList', key: 'codePage', label: 'Host Code Page', list: 'codePage', lockedWhen: (v) => (v.dbcs ? 'The double-byte host code page below is used while the double-byte display (beta) is on.' : undefined) },
+      YESNO('dbcs', 'Double-byte display (beta)'),
+      { kind: 'select', key: 'dbcsCodePage', label: 'Language and host code page (beta)', options: DBCS_LANGUAGES.map((l) => [String(l.ccsid), l.label]), showIf: 'dbcs' },
+      { kind: 'static', label: 'Beta', text: 'Japanese, Korean and Chinese hosts: double-byte characters are drawn across two cells, typed through the system input method (IME) or pasted into the DBCS field types J, E, O and G, and grid lines are drawn. 24x80 and 27x132. Something wrong? File > Save Diagnostic Report… (desktop) or Save Trace (VS Code) after the session helps fix it.', showIf: 'dbcs' },
       YESNO('autoConnect', 'Auto-Connect'),
       YESNO('autoReconnect', 'Auto-Reconnect'),
       { kind: 'heading', label: 'Demo / test system' },
@@ -403,12 +393,15 @@ const PAGES: Array<{ id: string; title: string; group: string; fields: FieldSpec
       { kind: 'number', key: 'connectTimeoutSeconds', label: 'Connection Timeout (seconds)', min: 1, max: 600 },
       { kind: 'number', key: 'inactivityTimeoutMinutes', label: 'Inactivity Timeout (minutes, 0 = none)', min: 0, max: 10080 },
       YESNO('keepAlive', 'Keep-Alive'),
-      { kind: 'static', label: 'Enhanced interface (ENPTUI)', text: 'Always on: windows, menu bars, pull-downs, selection fields, scroll bars and the entry field extensions are drawn by the emulator (Enhanced style) or as characters (Classic style).' },
+      YESNO('enhancedInterface', 'Enhanced interface (ENPTUI: GUI windows, scroll bars, menus)'),
       { kind: 'heading', label: 'IBM i signon information' },
-      YESNO('autoSignon', 'Bypass signon'),
-      { kind: 'static', label: 'Warning', text: 'This session uses plain telnet: Bypass signon sends the user ID and password unencrypted on every connect and reconnect, as a typed sign-on does. Switch Protocol to TLS (port 992) where the host offers it.', showIf: 'autoSignon', hideIf: 'tls' },
-      { kind: 'text', key: 'signonUser', label: 'User ID' },
-      { kind: 'button', label: 'Password', text: 'Set Password…', message: 'setPassword' },
+      YESNO('kerberosSignon', 'Use Kerberos principal name, no prompting'),
+      { ...YESNO('kerberosDnsLookup', 'Find the service name through DNS'), showIf: 'kerberosSignon' },
+      { kind: 'static', label: 'Kerberos', text: 'No user ID or password is stored: on every connect the emulator asks Windows (or the system Kerberos library) for a ticket for the service krbsvr400/<host> and sends it to the host, which maps the Kerberos principal to a user profile (EIM). If the host does not create devices automatically (QAUTOVRT 0), set a Workstation ID of an existing display device on the Connection page.', showIf: 'kerberosSignon' },
+      { ...YESNO('autoSignon', 'Bypass signon'), hideIf: 'kerberosSignon' },
+      { kind: 'static', label: 'Warning', text: 'This session uses plain telnet: Bypass signon sends the user ID and password unencrypted on every connect and reconnect, as a typed sign-on does. Switch Protocol to TLS (port 992) where the host offers it.', showIf: 'autoSignon', hideIf: 'tls', showWhen: ['kerberosSignon', ['false']] },
+      { kind: 'text', key: 'signonUser', label: 'User ID', hideIf: 'kerberosSignon' },
+      { kind: 'button', label: 'Password', text: 'Set Password…', message: 'setPassword', hideIf: 'kerberosSignon' },
     ],
   },
   {
@@ -444,6 +437,7 @@ const PAGES: Array<{ id: string; title: string; group: string; fields: FieldSpec
       { kind: 'heading', label: 'Viewing' },
       { kind: 'select', key: 'columnSeparators', label: 'Column Separators', options: [['dot', 'Dot'], ['line', 'Line'], ['none', 'None']] },
       YESNO('showStatusLine', 'Status Bar (OIA)'),
+      YESNO('subfileScrollBar', 'Scroll bar on every subfile (More... / Bottom)'),
     ],
   },
   {
@@ -662,7 +656,7 @@ function setValue(key: Key, raw: string | boolean | number): void {
     values.port = 23;
     toast('Port set to 23 (telnet).');
   }
-  if (typeof current === 'boolean' || key === 'watermarkType' || key === 'watermarkPosition' || key === 'uiMode' || key === 'blinkText') render();
+  if (typeof current === 'boolean' || key === 'codePage' || key === 'watermarkType' || key === 'watermarkPosition' || key === 'uiMode' || key === 'blinkText') render();
   else {
     renderButtons();
     updatePreview();
@@ -697,6 +691,7 @@ function searchFields(query: string): Array<{ page: (typeof PAGES)[number]; fiel
   for (const p of PAGES) {
     for (const f of p.fields) {
       if (f.kind === 'heading' || f.kind === 'preview' || f.kind === 'watermarkPreview' || f.kind === 'static' || f.kind === 'buttonRow') continue;
+      if ('key' in f && hostLacks(hostKind, f.key)) continue;
       const hay = [f.label, 'key' in f ? String(f.key) : '', 'key' in f ? (HELP[f.key] ?? '') : '', p.title, p.group].join(' ').toLowerCase();
       if (hay.includes(q)) out.push({ page: p, field: f });
     }
@@ -711,7 +706,7 @@ let searchQuery = '';
 /** Filter typed into the Keyboard page's own search box. */
 let keySearch = '';
 let fonts: Array<{ family: string; monospace: boolean }> = [];
-let hostKind: 'vscode' | 'desktop' = 'vscode';
+let hostKind: HostKind = 'vscode';
 let watermarkImageData: string | undefined;
 let fontFace: { family: string; url: string } | undefined;
 let monospaceOnly = true;
@@ -933,10 +928,149 @@ function renderField(f: FieldSpec): HTMLElement | undefined {
   return row;
 }
 
+/** The keyboard type the host is told when the setting is automatic: derived from the code page. */
+function automaticKeyboardType(): string {
+  return hostNls(values.codePage)?.kbdType ?? 'none (the host uses its own)';
+}
+
+let comboCount = 0;
+/** Set while the page puts the focus back into a drop-down it just redrew: that focus must not open the list. */
+let comboQuiet = false;
+
+/**
+ * The host code page and the keyboard type: a drop-down with typing that narrows it (a combobox).
+ * Closed it is one line with the current choice; click or focus opens the list below it, typing
+ * filters, Up/Down/Home/End move, Enter or a click chooses, Esc, Tab or a click elsewhere closes
+ * and goes back to the current choice. The logic is in shared/comboModel.ts.
+ */
+function filterList(which: 'codePage' | 'keyboardType', key: Key): HTMLElement {
+  const id = `combo${++comboCount}`;
+  const wrap = el('div', 'combo');
+  const input = el('input', 'combo-input');
+  input.type = 'text';
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  input.dataset.comboKey = key;
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-expanded', 'false');
+  input.setAttribute('aria-controls', `${id}-list`);
+  input.setAttribute('aria-label', which === 'codePage' ? 'Host code page: type to narrow the list' : 'Keyboard type: type to narrow the list');
+  const list = el('ul', 'combo-list');
+  list.id = `${id}-list`;
+  list.setAttribute('role', 'listbox');
+  list.hidden = true;
+  // A press on the list's scroll bar must not take the focus from the box (that would close the list).
+  list.onmousedown = (e) => e.preventDefault();
+  const all: ListOption[] = which === 'codePage' ? codePageOptions() : keyboardOptions();
+  const pinned = (): ListOption | undefined => (which === 'keyboardType' ? { value: '', label: `Automatic: ${automaticKeyboardType()}`, words: [] } : undefined);
+  const model = new ComboModel(all, String(values[key] ?? ''), pinned());
+
+  const render = (): void => {
+    input.setAttribute('aria-expanded', String(model.isOpen));
+    list.hidden = !model.isOpen;
+    if (!model.isOpen) {
+      input.removeAttribute('aria-activedescendant');
+      list.textContent = '';
+      return;
+    }
+    list.textContent = '';
+    const shown = model.shown();
+    shown.forEach((o, i) => {
+      const li = el('li', 'combo-option', o.label);
+      li.id = `${id}-o${i}`;
+      li.setAttribute('role', 'option');
+      const isCurrent = o.value === model.current;
+      li.setAttribute('aria-selected', String(isCurrent));
+      if (isCurrent) li.classList.add('current');
+      if (i === model.active) li.classList.add('active');
+      // mousedown would move the focus out of the box and close the list before the click lands.
+      li.onmousedown = (e) => e.preventDefault();
+      li.onclick = () => commit(i);
+      list.append(li);
+    });
+    if (!shown.length) list.append(el('li', 'combo-none', 'Nothing matches'));
+    const act = list.querySelector('.active') as HTMLElement | null;
+    if (act) {
+      input.setAttribute('aria-activedescendant', act.id);
+      act.scrollIntoView?.({ block: 'nearest' });
+    } else input.removeAttribute('aria-activedescendant');
+  };
+  const closeBox = (): void => {
+    model.close();
+    input.value = model.currentLabel();
+    render();
+  };
+  const commit = (index?: number): void => {
+    const o = model.choose(index);
+    if (o) {
+      setValue(key, o.value);
+      // A change of code page redraws the whole page: the keyboard goes back to the new box.
+      const again = document.querySelector<HTMLInputElement>(`input.combo-input[data-combo-key="${key}"]`);
+      if (again && again !== input) {
+        comboQuiet = true;
+        again.focus();
+        comboQuiet = false;
+      }
+    }
+    input.value = model.currentLabel();
+    render();
+  };
+
+  input.value = model.currentLabel();
+  input.onfocus = () => {
+    if (!model.isOpen && !comboQuiet) {
+      model.open();
+      input.select();
+      render();
+    }
+  };
+  input.onclick = () => {
+    if (!model.isOpen) {
+      model.open();
+      input.select();
+      render();
+    }
+  };
+  input.oninput = () => {
+    model.type(input.value);
+    render();
+  };
+  input.onblur = () => closeBox();
+  input.onkeydown = (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const wasOpen = model.isOpen;
+      model.move(e.key === 'ArrowDown' ? 1 : -1);
+      if (!wasOpen) input.select();
+      render();
+    } else if (e.key === 'Home' || e.key === 'End') {
+      if (model.isOpen) {
+        e.preventDefault();
+        model.edge(e.key === 'End');
+        render();
+      }
+    } else if (e.key === 'Enter') {
+      if (model.isOpen) {
+        e.preventDefault();
+        commit();
+      }
+    } else if (e.key === 'Escape') {
+      if (model.isOpen) {
+        // The page's own Esc handling (leave the page) must not also fire.
+        e.preventDefault();
+        e.stopPropagation();
+        closeBox();
+      }
+    }
+  };
+  // The code page changes the "Automatic: ..." entry of the keyboard type list: the page redraws then.
+  wrap.append(input, list);
+  return wrap;
+}
+
 function renderFieldInner(f: FieldSpec): HTMLElement | undefined {
-  if (f.showIf && !values[f.showIf]) return undefined;
-  if (f.showWhen && !f.showWhen[1].includes(String(values[f.showWhen[0]]))) return undefined;
-  if (f.hideIf && values[f.hideIf]) return undefined;
+  if (!rowShown(hostKind, values, { key: 'key' in f ? f.key : undefined, showIf: f.showIf, hideIf: f.hideIf, showWhen: f.showWhen })) return undefined;
   if (f.kind === 'heading') return el('h4', 'heading', f.label);
   if (f.kind === 'watermarkPreview') {
     const box = el('div', 'preview');
@@ -1081,6 +1215,10 @@ function renderFieldInner(f: FieldSpec): HTMLElement | undefined {
     }
     s.onchange = () => setValue(key, s.value);
     row.append(s);
+    return row;
+  }
+  if (f.kind === 'filterList') {
+    row.append(filterList(f.list, key));
     return row;
   }
   if (f.kind === 'color') {
