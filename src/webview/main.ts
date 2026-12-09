@@ -5,6 +5,7 @@ import { doubleClickRange, fieldRanges, hotspotAt, tripleClickRange, urlAt } fro
 import { SETTINGS_DEFAULTS, effectiveKeymap } from '../shared/settings';
 import { ModifierTap, isBareModifier, isPassThrough, toKeyEventInfo, zoomActionFor } from './keyboard';
 import { ImeInput, isImeKey } from './ime';
+import { CopyMemory } from './copyMemory';
 import { startsDrag } from './clickDrag';
 import { ConnectionOverlay } from './connectionOverlay';
 import { FindBar } from './findBar';
@@ -47,6 +48,7 @@ let config: TerminalConfig = { settings: SETTINGS_DEFAULTS, keyOverlay: false, h
 // method, which needs a text element under the keyboard focus (see ime.ts). Made when the
 // session's settings say double-byte; a single-byte session keeps the focus on the terminal.
 let ime: ImeInput | undefined;
+const copyMemory = new CopyMemory();
 /** Where the cursor is, for the input method's text element. */
 let screenCursor: { row: number; col: number } | undefined;
 function syncIme(): void {
@@ -837,13 +839,21 @@ window.addEventListener('mouseup', (e) => {
 
 /** Copies the selection (or the whole screen) through the host clipboard. */
 function copySelection(): void {
-  post({ type: 'copy', text: renderer.selectedText(config.settings.copyTrimTrailing) });
+  post({ type: 'copy', text: copiedText() });
   if (!config.settings.copyKeepSelection) renderer.clearSelection();
 }
 
+/** The selection for the clipboard; what it is when typed back into a field is remembered (see CopyMemory). */
+function copiedText(): string {
+  const { shown, typed } = renderer.selectedTexts(config.settings.copyTrimTrailing);
+  copyMemory.copied(shown, typed);
+  return shown;
+}
+
 /** Hands clipboard text to the engine, which pastes it as a block at the cursor with the paste settings. */
-function pasteText(text: string): void {
-  if (!text) return;
+function pasteText(clipboard: string): void {
+  if (!clipboard) return;
+  const text = copyMemory.forPaste(clipboard);
   const st = config.settings;
   post({
     type: 'pasteText',
@@ -923,7 +933,7 @@ document.addEventListener('paste', (e) => {
 // the selection, or the whole screen, as the Copy key does.
 document.addEventListener('copy', (e) => {
   if (findBar.contains(e.target) || !lastScreen || !e.clipboardData) return;
-  e.clipboardData.setData('text/plain', renderer.selectedText(config.settings.copyTrimTrailing));
+  e.clipboardData.setData('text/plain', copiedText());
   e.preventDefault();
   if (!config.settings.copyKeepSelection) renderer.clearSelection();
 });

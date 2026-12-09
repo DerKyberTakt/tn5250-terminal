@@ -1,6 +1,6 @@
 import { ATTR_NORMAL, isAttribute } from './attributes';
 import type { CodePage } from './codepage';
-import { CELL_CONTINUATION, CELL_NARROW, SO, type DbcsDecoder, type DbcsView } from './dbcs';
+import { CELL_CONTINUATION, CELL_NARROW, CELL_SHIFT, SO, type DbcsDecoder, type DbcsView } from './dbcs';
 import { GridBuffer } from './grid';
 import { choiceAt, isPushButtons, isSingleChoice, type GuiSelection } from './selection';
 import type { ScreenSnapshot } from '../shared/protocol';
@@ -277,9 +277,14 @@ export class Screen {
     this.errorRow = rows - 1;
   }
 
+  /**
+   * Clear Unit and the like. The grid lines stay: a host clears them with its own order
+   * (Draw/Erase Grid Lines with the clear flag), and writes a grid record ahead of a record
+   * that clears the screen. Seen in a tester's trace of a program that IBM's clients show
+   * with its lines, 2026-12-09.
+   */
   clear(): void {
     this.buffer.fill(0);
-    this.grid.clear();
     this.fields = [];
     this.windows = [];
     this.scrollBars = [];
@@ -502,6 +507,8 @@ export class Screen {
     // Double-byte beta: the same buffer read as mixed text (the hidden cells stay blank).
     const dbcs = this.dbcsView();
     if (dbcs) text = dbcs.text;
+    const shifts: number[] = [];
+    if (dbcs) for (let i = 0; i < this.size; i++) if (dbcs.kinds[i] === CELL_SHIFT) shifts.push(i);
     // Highlighted entry field: while the cursor is in it (any segment of a continued set),
     // the leading attribute of every segment shows the FCW's attribute; the cursor may hide.
     let cursorHidden = false;
@@ -552,6 +559,7 @@ export class Screen {
         })),
       },
       grid: this.grid.empty ? undefined : this.grid.runs(),
+      shifts: shifts.length > 0 ? shifts : undefined,
     };
   }
 

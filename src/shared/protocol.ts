@@ -99,6 +99,11 @@ export interface ScreenSnapshot {
   paged?: 1 | -1;
   /** Grid lines of a double-byte display (DDS GRDLIN, GRDBOX); absent when there are none. */
   grid?: SnapshotGridRun[];
+  /**
+   * Double-byte display: the cells that hold a shift-out or shift-in character, in ascending
+   * order. They show as blanks in `text`; absent when the screen has none.
+   */
+  shifts?: number[];
 }
 
 /**

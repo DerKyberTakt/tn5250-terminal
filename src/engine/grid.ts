@@ -57,7 +57,9 @@ export class GridBuffer {
     private cols = 80,
   ) {}
 
+  /** Another screen size empties the buffer; the same size leaves it as it is. */
   resize(rows: number, cols: number): void {
+    if (rows === this.rows && cols === this.cols) return;
     this.rows = rows;
     this.cols = cols;
     this.edges.clear();

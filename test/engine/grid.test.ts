@@ -136,10 +136,21 @@ describe('grid lines in a session', () => {
     expect(s.snapshot().grid).toBeUndefined();
   });
 
-  it('Clear Unit takes the grid lines with the screen', () => {
+  it('Clear Unit leaves the grid lines: a host writes its grid record, then a record that clears the screen, and the lines are there', () => {
+    // The order a host was seen to send for one screen: Clear Unit, the clear of the grid
+    // buffer, the lines, Clear Unit again for the next record, then the text.
+    const s = session();
+    s.processor.process(Uint8Array.from([0x04, 0x40, ...wtd(wdsf(0x60, CLEAR_FIRST)), ...wtd(wdsf(0x60, G1)), 0x04, 0x40, ...wtd()]));
+    expect(s.snapshot().grid?.length).toBe(9);
+    // Leaving the screen the host clears the buffer with its own order.
+    s.processor.process(Uint8Array.from([0x04, 0x40, ...wtd(wdsf(0x60, CLEAR_FIRST))]));
+    expect(s.snapshot().grid).toBeUndefined();
+  });
+
+  it('a change of the screen size empties the grid buffer', () => {
     const s = session();
     s.processor.process(wtd(wdsf(0x60, G1)));
-    s.processor.process(Uint8Array.from([0x04, 0x40]));
+    s.processor.process(Uint8Array.from([0x04, 0x20, 0x00]));
     expect(s.snapshot().grid).toBeUndefined();
   });
 
@@ -170,8 +181,8 @@ describe('grid lines in a session', () => {
     s.processor.process(wtd(wdsf(0x60, G2)));
     const before = JSON.stringify(s.snapshot().grid);
     const saved = s.processor.process(Uint8Array.from([0x04, 0x02]))[0]?.data ?? new Uint8Array();
-    s.processor.process(Uint8Array.from([0x04, 0x40]));
-    expect(s.snapshot().grid).toBeUndefined();
+    s.processor.process(Uint8Array.from([0x04, 0x40, ...wtd(wdsf(0x60, CLEAR_ALL), wdsf(0x60, G1))]));
+    expect(s.snapshot().grid?.length).toBe(9);
     s.processor.process(saved);
     expect(JSON.stringify(s.snapshot().grid)).toBe(before);
   });

@@ -1374,9 +1374,21 @@ export class Renderer {
 
   /** Text inside the selection rectangle (whole screen when nothing is selected), nondisplay cells masked. */
   selectedText(trimTrailing = true): string {
+    return this.selectedTexts(trimTrailing).shown;
+  }
+
+  /**
+   * The selection as it is copied (`shown`: a blank where a shift-out or shift-in character
+   * stands, so the text lines up as on the screen) and as it is typed (`typed`: without those
+   * blanks; a field puts its own shift characters around double-byte text). The two are the
+   * same string on a screen without double-byte text.
+   */
+  selectedTexts(trimTrailing = true): { shown: string; typed: string } {
     const s = this.screen;
-    if (!s) return '';
+    if (!s) return { shown: '', typed: '' };
     const r = this.selection ?? { row1: 0, col1: 0, row2: s.rows - 1, col2: s.cols - 1 };
-    return cellsText(s, r, (idx) => this.attributeAt(idx).nondisplay, trimTrailing);
+    const hidden = (idx: number): boolean => this.attributeAt(idx).nondisplay;
+    const shown = cellsText(s, r, hidden, trimTrailing);
+    return { shown, typed: s.shifts ? cellsText(s, r, hidden, trimTrailing, new Set(s.shifts)) : shown };
   }
 }
