@@ -4,7 +4,7 @@ import { classifyKey, keyName, type Keymap } from '../shared/keymap';
 import { doubleClickRange, fieldRanges, hotspotAt, tripleClickRange, urlAt } from '../shared/screenText';
 import { SETTINGS_DEFAULTS, effectiveKeymap } from '../shared/settings';
 import { ModifierTap, isBareModifier, isPassThrough, toKeyEventInfo, zoomActionFor } from './keyboard';
-import { ImeInput, isImeKey } from './ime';
+import { ImeInput, imeForCursor, isImeKey, type ImeScreen } from './ime';
 import { CopyMemory } from './copyMemory';
 import { startsDrag } from './clickDrag';
 import { ConnectionOverlay } from './connectionOverlay';
@@ -73,6 +73,19 @@ function syncIme(): void {
   // A click on the screen gives the focus to the terminal element: it belongs to the text element.
   terminal.addEventListener('focus', () => ime?.focus());
   if (document.activeElement === terminal) ime.focus();
+}
+// The input method follows the field the cursor is in, as in IBM's clients (see
+// imeForCursor). Asked for once when the cursor comes into a field, so a switch by hand lasts
+// while the cursor stays there, and never while text is being composed. Only the desktop app
+// on Windows can do it: every other host drops the message.
+let imeAsked = '';
+function syncImeState(s: ImeScreen): void {
+  if (!ime || !config.settings.dbcsImeAuto || ime.isComposing) return;
+  const want = imeForCursor(s);
+  const key = `${want.field}:${want.open}`;
+  if (key === imeAsked) return;
+  imeAsked = key;
+  if (want.open !== undefined) post({ type: 'ime', open: want.open });
 }
 /** The keyboard focus goes to the screen: to the input method's text element in a double-byte session. */
 function focusTerminal(): void {
@@ -285,6 +298,7 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
       renderer.setScreen(msg.screen);
       screenCursor = msg.screen.cursor;
       ime?.place();
+      syncImeState(msg.screen);
       findBar.refresh();
       renderOia();
       break;

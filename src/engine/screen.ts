@@ -103,6 +103,18 @@ export class Field {
     }
   }
 
+  /**
+   * What the field takes, for the input method of a double-byte session: double-byte text
+   * only (J, G), both kinds (E, O, and a double-byte word that is not known), or single-byte
+   * text with the Katakana shift. Undefined for every other field.
+   */
+  get takes(): 'dbcs' | 'mixed' | 'kana' | undefined {
+    const kind = this.dbcsKind;
+    if (kind === 'only' || kind === 'graphic') return 'dbcs';
+    if (kind) return 'mixed';
+    return this.shift === 'katakana' ? 'kana' : undefined;
+  }
+
   get numeric(): boolean {
     const s = this.shift;
     return s === 'numericOnly' || s === 'digitsOnly' || s === 'signedNumeric';
@@ -525,7 +537,10 @@ export class Screen {
       rows: this.rows,
       cols: this.cols,
       text,
-      fields: this.fields.map((f) => ({ start: f.start, length: f.length, bypass: f.bypass })),
+      fields: this.fields.map((f) => {
+        const takes = f.takes;
+        return takes ? { start: f.start, length: f.length, bypass: f.bypass, takes } : { start: f.start, length: f.length, bypass: f.bypass };
+      }),
       attrs,
       cursor: { row: this.rowOf(this.cursor), col: this.colOf(this.cursor) },
       cursorHidden: cursorHidden || undefined,

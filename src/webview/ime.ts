@@ -59,6 +59,29 @@ export function isImeKey(e: { isComposing?: boolean; key: string; keyCode?: numb
   return e.isComposing === true || e.key === 'Process' || e.keyCode === 229 || IME_MODE_KEYS.has(e.key);
 }
 
+/** The part of a screen the input method's state is decided from. */
+export interface ImeScreen {
+  cols: number;
+  cursor: { row: number; col: number };
+  fields: ReadonlyArray<{ start: number; length: number; bypass: boolean; takes?: 'dbcs' | 'mixed' | 'kana' }>;
+}
+
+/**
+ * The input method for the field the cursor is in, as IBM's clients set it: open in a field
+ * that takes only double-byte text (J, G) and in a Katakana field (half-width katakana comes
+ * from the input method too), closed in every other single-byte field (A, numeric), and left
+ * as it is (`open` undefined) in a field that takes both kinds (E, O), in an output field and
+ * outside the fields. `field` is the field's first position, -1 outside the entry fields:
+ * the state is asked for when it changes, so a switch by hand lasts while the cursor stays.
+ */
+export function imeForCursor(s: ImeScreen): { field: number; open: boolean | undefined } {
+  const at = s.cursor.row * s.cols + s.cursor.col;
+  const f = s.fields.find((x) => !x.bypass && at >= x.start && at < x.start + x.length);
+  if (!f) return { field: -1, open: undefined };
+  if (f.takes === 'mixed') return { field: f.start, open: undefined };
+  return { field: f.start, open: f.takes === 'dbcs' || f.takes === 'kana' };
+}
+
 export class ImeInput {
   readonly element: HTMLTextAreaElement;
   private composing = false;
