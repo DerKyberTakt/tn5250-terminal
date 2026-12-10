@@ -4,7 +4,7 @@ import { classifyKey, keyName, type Keymap } from '../shared/keymap';
 import { doubleClickRange, fieldRanges, hotspotAt, tripleClickRange, urlAt } from '../shared/screenText';
 import { SETTINGS_DEFAULTS, effectiveKeymap } from '../shared/settings';
 import { ModifierTap, isBareModifier, isPassThrough, toKeyEventInfo, zoomActionFor } from './keyboard';
-import { ImeInput, imeForCursor, pressKeepsFocus, isImeKey, type ImeScreen } from './ime';
+import { ImeInput, imeFieldGone, imeForCursor, pressKeepsFocus, isImeKey, type ImeScreen } from './ime';
 import { CopyMemory } from './copyMemory';
 import { startsDrag } from './clickDrag';
 import { ConnectionOverlay } from './connectionOverlay';
@@ -72,6 +72,16 @@ function syncIme(): void {
   });
   // A click on the screen gives the focus to the terminal element: it belongs to the text element.
   terminal.addEventListener('focus', () => ime?.focus());
+  // A press anywhere in the page leaves the focus on the text element (see pressKeepsFocus).
+  document.addEventListener(
+    'mousedown',
+    (e) => {
+      if (!pressKeepsFocus(e.target instanceof Element ? e.target : null, true)) return;
+      e.preventDefault();
+      ime?.focus();
+    },
+    true,
+  );
   if (document.activeElement === terminal) ime.focus();
 }
 // The input method follows the field the cursor is in, as in IBM's clients (see
@@ -79,13 +89,24 @@ function syncIme(): void {
 // while the cursor stays there, and never while text is being composed. Only the desktop app
 // on Windows can do it: every other host drops the message.
 let imeAsked = '';
+/** The field the input method was opened for, -1 when it was not opened from here. */
+let imeOpenedFor = -1;
 function syncImeState(s: ImeScreen): void {
   if (!ime || !config.settings.dbcsImeAuto || ime.isComposing) return;
   const want = imeForCursor(s);
+  // Opened for a field of a screen that is gone: closed again, unless the new field decides.
+  if (imeOpenedFor >= 0 && want.open === undefined && imeFieldGone(s, imeOpenedFor)) {
+    imeOpenedFor = -1;
+    imeAsked = `${want.field}:${want.open}`;
+    post({ type: 'ime', open: false });
+    return;
+  }
   const key = `${want.field}:${want.open}`;
   if (key === imeAsked) return;
   imeAsked = key;
-  if (want.open !== undefined) post({ type: 'ime', open: want.open });
+  if (want.open === undefined) return;
+  imeOpenedFor = want.open ? want.field : -1;
+  post({ type: 'ime', open: want.open });
 }
 /** The keyboard focus goes to the screen: to the input method's text element in a double-byte session. */
 function focusTerminal(): void {
@@ -749,8 +770,6 @@ let press: { x: number; y: number; cell: { row: number; col: number }; selecting
 /** A host scroll bar thumb being dragged: where it started and what it stands for. */
 let thumbDrag: { target: ScrollBarTarget; startPx: number; units: number } | undefined;
 canvas.addEventListener('mousedown', (e) => {
-  // The input method's text element keeps the focus through the press (see pressKeepsFocus).
-  if (pressKeepsFocus(e, ime !== undefined)) e.preventDefault();
   // Scroll bars first, then pointer events the host programmed, then the ordinary click.
   const p0 = canvasPoint(e);
   if (e.button === 0 && renderer.scrollBarAt(p0.x, p0.y) === undefined && hostMouseEvent(e, 'down')) {

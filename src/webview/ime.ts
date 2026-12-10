@@ -59,17 +59,32 @@ export function isImeKey(e: { isComposing?: boolean; key: string; keyCode?: numb
   return e.isComposing === true || e.key === 'Process' || e.keyCode === 229 || IME_MODE_KEYS.has(e.key);
 }
 
+/** What a press of a mouse button may give the focus to: the controls of the page that take it themselves. */
+const PRESS_TAKES_FOCUS = 'input, textarea, select, button, a[href], [contenteditable]';
+
 /**
- * A press of the main mouse button on the screen, in a session that has the input method's
- * text element: the press must not move the keyboard focus. Left to itself the browser takes
- * the focus to the terminal element, whose focus listener hands it straight back to the text
- * element. After that bounce the web view of the desktop app on Windows (WebView2) no longer
- * composes in the text element: the system composes in a window of its own at a corner of the
- * screen until the window is minimised and restored. The caller cancels the press's default
- * action and gives the text element the focus itself.
+ * A press of a mouse button (any of them) in the terminal page, in a session that has the
+ * input method's text element: the press must not move the keyboard focus, unless it is on a
+ * control that takes the focus itself (the find bar's box, a button). Left to itself the
+ * browser takes the focus to the terminal element, whose focus listener hands it straight
+ * back to the text element. After that bounce the web view of the desktop app on Windows
+ * (WebView2) no longer composes in the text element: the system composes in a window of its
+ * own at a corner of the screen until the window is minimised and restored. The caller
+ * cancels the press's default action and gives the text element the focus itself.
  */
-export function pressKeepsFocus(e: { button: number }, hasIme: boolean): boolean {
-  return hasIme && e.button === 0;
+export function pressKeepsFocus(target: { closest(selector: string): unknown } | null, hasIme: boolean): boolean {
+  return hasIme && !target?.closest(PRESS_TAKES_FOCUS);
+}
+
+/**
+ * The field the input method was opened for (its first position) is no longer an entry field
+ * that asks for it: another screen has come. The input method is then closed again, so the
+ * command line after a program with double-byte fields is typed in single-byte letters. A
+ * move to another field of the same screen is not this: there the state stays (see
+ * imeForCursor).
+ */
+export function imeFieldGone(s: ImeScreen, openedFor: number): boolean {
+  return !s.fields.some((f) => f.start === openedFor && !f.bypass && (f.takes === 'dbcs' || f.takes === 'kana'));
 }
 
 /** The part of a screen the input method's state is decided from. */

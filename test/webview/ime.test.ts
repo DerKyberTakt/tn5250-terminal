@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composedCells, imeForCursor, isImeKey, pressKeepsFocus } from '../../src/webview/ime';
+import { composedCells, imeFieldGone, imeForCursor, isImeKey, pressKeepsFocus } from '../../src/webview/ime';
 
 describe('isImeKey: keys the input method takes', () => {
   it('a key during a composition, and the key that starts one', () => {
@@ -21,14 +21,37 @@ describe('isImeKey: keys the input method takes', () => {
 });
 
 describe('a press on the screen and the keyboard focus', () => {
-  it('the main button keeps the focus on the text element of a double-byte session', () => {
-    expect(pressKeepsFocus({ button: 0 }, true)).toBe(true);
+  // What the press is on: `inside` is the control it is in, if any.
+  const on = (inside: string | null) => ({ closest: (selector: string) => (inside && selector.split(', ').includes(inside) ? {} : null) });
+
+  it('a press on the screen or beside it keeps the focus on the text element of a double-byte session', () => {
+    expect(pressKeepsFocus(on(null), true)).toBe(true);
+    expect(pressKeepsFocus(null, true)).toBe(true);
   });
 
-  it('the other buttons and a single-byte session are as they were', () => {
-    expect(pressKeepsFocus({ button: 1 }, true)).toBe(false);
-    expect(pressKeepsFocus({ button: 2 }, true)).toBe(false);
-    expect(pressKeepsFocus({ button: 0 }, false)).toBe(false);
+  it('a control that takes the focus itself gets it', () => {
+    for (const control of ['input', 'textarea', 'select', 'button', 'a[href]', '[contenteditable]']) expect(pressKeepsFocus(on(control), true)).toBe(false);
+  });
+
+  it('a single-byte session is as it was', () => {
+    expect(pressKeepsFocus(on(null), false)).toBe(false);
+  });
+});
+
+describe('the input method after the screen it was opened on', () => {
+  const j = { start: 84, length: 10, bypass: false, takes: 'dbcs' as const };
+  const screen = (fields: Array<{ start: number; length: number; bypass: boolean; takes?: 'dbcs' | 'mixed' | 'kana' }>) => ({ cols: 80, cursor: { row: 0, col: 0 }, fields });
+
+  it('the field is still there: another field of the same screen', () => {
+    expect(imeFieldGone(screen([j, { start: 120, length: 10, bypass: false, takes: 'mixed' }]), 84)).toBe(false);
+    expect(imeFieldGone(screen([{ ...j, takes: 'kana' }]), 84)).toBe(false);
+  });
+
+  it('gone: another screen, with a command line or with another kind of field in that place', () => {
+    expect(imeFieldGone(screen([{ start: 1527, length: 153, bypass: false, takes: 'mixed' }]), 84)).toBe(true);
+    expect(imeFieldGone(screen([{ start: 84, length: 10, bypass: false }]), 84)).toBe(true);
+    expect(imeFieldGone(screen([{ ...j, bypass: true }]), 84)).toBe(true);
+    expect(imeFieldGone(screen([]), 84)).toBe(true);
   });
 });
 
