@@ -4,7 +4,7 @@ import { classifyKey, keyName, type Keymap } from '../shared/keymap';
 import { doubleClickRange, fieldRanges, hotspotAt, tripleClickRange, urlAt } from '../shared/screenText';
 import { SETTINGS_DEFAULTS, effectiveKeymap } from '../shared/settings';
 import { ModifierTap, isBareModifier, isPassThrough, toKeyEventInfo, zoomActionFor } from './keyboard';
-import { ImeInput, imeForCursor, isImeKey, type ImeScreen } from './ime';
+import { ImeInput, imeForCursor, pressKeepsFocus, isImeKey, type ImeScreen } from './ime';
 import { CopyMemory } from './copyMemory';
 import { startsDrag } from './clickDrag';
 import { ConnectionOverlay } from './connectionOverlay';
@@ -749,6 +749,8 @@ let press: { x: number; y: number; cell: { row: number; col: number }; selecting
 /** A host scroll bar thumb being dragged: where it started and what it stands for. */
 let thumbDrag: { target: ScrollBarTarget; startPx: number; units: number } | undefined;
 canvas.addEventListener('mousedown', (e) => {
+  // The input method's text element keeps the focus through the press (see pressKeepsFocus).
+  if (pressKeepsFocus(e, ime !== undefined)) e.preventDefault();
   // Scroll bars first, then pointer events the host programmed, then the ordinary click.
   const p0 = canvasPoint(e);
   if (e.button === 0 && renderer.scrollBarAt(p0.x, p0.y) === undefined && hostMouseEvent(e, 'down')) {

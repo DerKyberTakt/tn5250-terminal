@@ -59,6 +59,19 @@ export function isImeKey(e: { isComposing?: boolean; key: string; keyCode?: numb
   return e.isComposing === true || e.key === 'Process' || e.keyCode === 229 || IME_MODE_KEYS.has(e.key);
 }
 
+/**
+ * A press of the main mouse button on the screen, in a session that has the input method's
+ * text element: the press must not move the keyboard focus. Left to itself the browser takes
+ * the focus to the terminal element, whose focus listener hands it straight back to the text
+ * element. After that bounce the web view of the desktop app on Windows (WebView2) no longer
+ * composes in the text element: the system composes in a window of its own at a corner of the
+ * screen until the window is minimised and restored. The caller cancels the press's default
+ * action and gives the text element the focus itself.
+ */
+export function pressKeepsFocus(e: { button: number }, hasIme: boolean): boolean {
+  return hasIme && e.button === 0;
+}
+
 /** The part of a screen the input method's state is decided from. */
 export interface ImeScreen {
   cols: number;

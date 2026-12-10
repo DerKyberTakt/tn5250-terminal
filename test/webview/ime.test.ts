@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composedCells, imeForCursor, isImeKey } from '../../src/webview/ime';
+import { composedCells, imeForCursor, isImeKey, pressKeepsFocus } from '../../src/webview/ime';
 
 describe('isImeKey: keys the input method takes', () => {
   it('a key during a composition, and the key that starts one', () => {
@@ -17,6 +17,18 @@ describe('isImeKey: keys the input method takes', () => {
 
   it('ordinary keys are the terminal\'s', () => {
     for (const key of ['a', 'Enter', 'F3', 'Control', 'Tab', ' ', 'Backspace']) expect(isImeKey({ key, isComposing: false, keyCode: 65 })).toBe(false);
+  });
+});
+
+describe('a press on the screen and the keyboard focus', () => {
+  it('the main button keeps the focus on the text element of a double-byte session', () => {
+    expect(pressKeepsFocus({ button: 0 }, true)).toBe(true);
+  });
+
+  it('the other buttons and a single-byte session are as they were', () => {
+    expect(pressKeepsFocus({ button: 1 }, true)).toBe(false);
+    expect(pressKeepsFocus({ button: 2 }, true)).toBe(false);
+    expect(pressKeepsFocus({ button: 0 }, false)).toBe(false);
   });
 });
 
