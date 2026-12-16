@@ -59,6 +59,32 @@ export function isImeKey(e: { isComposing?: boolean; key: string; keyCode?: numb
   return e.isComposing === true || e.key === 'Process' || e.keyCode === 229 || IME_MODE_KEYS.has(e.key);
 }
 
+/**
+ * The window came back to the front (Alt+Tab, a click on another window and back, a click on
+ * its title bar) in the desktop app on Windows. The web view (WebView2) has the keyboard focus
+ * again, but the system no longer composes in the text element: it composes in a window of
+ * its own at a corner of the screen, until the element loses the focus and gets it again
+ * (minimising and restoring the window did the same). So the element is re-seated a moment
+ * after the window is active. Not in VS Code (the same page composes at the cursor there)
+ * and not on the other systems, where this was never seen.
+ */
+export function reseatsOnFocus(host: string, userAgent: string): boolean {
+  return host === 'desktop' && userAgent.includes('Windows');
+}
+
+/** The element is re-seated only while it has the focus and nothing is being composed. */
+export function reseatWanted(composing: boolean, hasFocus: boolean): boolean {
+  return !composing && hasFocus;
+}
+
+/**
+ * After the gap the element takes the focus back, unless something else took it meanwhile
+ * (the find bar, a control): `active` is the tag of the element with the focus, null for none.
+ */
+export function reseatTakesBack(active: string | null): boolean {
+  return active === null || active.toUpperCase() === 'BODY';
+}
+
 /** What a press of a mouse button may give the focus to: the controls of the page that take it themselves. */
 const PRESS_TAKES_FOCUS = 'input, textarea, select, button, a[href], [contenteditable]';
 
@@ -160,6 +186,16 @@ export class ImeInput {
 
   focus(): void {
     this.element.focus({ preventScroll: true });
+  }
+
+  /** Lets go of the focus and takes it again after `gap` ms (see reseatsOnFocus). */
+  reseat(gap: number): void {
+    const el = this.element;
+    if (!reseatWanted(this.composing, document.activeElement === el)) return;
+    el.blur();
+    window.setTimeout(() => {
+      if (reseatTakesBack(document.activeElement?.tagName ?? null)) el.focus({ preventScroll: true });
+    }, gap);
   }
 
   /** Puts the text area on the cursor's position; while a composition runs it stays where it began. */

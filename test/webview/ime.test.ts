@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { composedCells, imeFieldGone, imeForCursor, isImeKey, pressKeepsFocus } from '../../src/webview/ime';
+import {
+  composedCells,
+  imeFieldGone,
+  imeForCursor,
+  isImeKey,
+  pressKeepsFocus,
+  reseatsOnFocus,
+  reseatTakesBack,
+  reseatWanted,
+} from '../../src/webview/ime';
 
 describe('isImeKey: keys the input method takes', () => {
   it('a key during a composition, and the key that starts one', () => {
@@ -17,6 +26,31 @@ describe('isImeKey: keys the input method takes', () => {
 
   it('ordinary keys are the terminal\'s', () => {
     for (const key of ['a', 'Enter', 'F3', 'Control', 'Tab', ' ', 'Backspace']) expect(isImeKey({ key, isComposing: false, keyCode: 65 })).toBe(false);
+  });
+});
+
+describe('the window comes back to the front', () => {
+  const windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0';
+  const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)';
+
+  it('only the desktop app on Windows re-seats the text element', () => {
+    expect(reseatsOnFocus('desktop', windows)).toBe(true);
+    expect(reseatsOnFocus('desktop', mac)).toBe(false);
+    expect(reseatsOnFocus('vscode', windows)).toBe(false);
+  });
+
+  it('not while text is being composed, and not when the element does not have the focus', () => {
+    expect(reseatWanted(false, true)).toBe(true);
+    expect(reseatWanted(true, true)).toBe(false);
+    expect(reseatWanted(false, false)).toBe(false);
+  });
+
+  it('the focus is taken back only when nothing else has it', () => {
+    expect(reseatTakesBack(null)).toBe(true);
+    expect(reseatTakesBack('BODY')).toBe(true);
+    expect(reseatTakesBack('body')).toBe(true);
+    expect(reseatTakesBack('INPUT')).toBe(false);
+    expect(reseatTakesBack('TEXTAREA')).toBe(false);
   });
 });
 

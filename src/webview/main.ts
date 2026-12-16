@@ -4,7 +4,7 @@ import { classifyKey, keyName, type Keymap } from '../shared/keymap';
 import { doubleClickRange, fieldRanges, hotspotAt, tripleClickRange, urlAt } from '../shared/screenText';
 import { SETTINGS_DEFAULTS, effectiveKeymap } from '../shared/settings';
 import { ModifierTap, isBareModifier, isPassThrough, toKeyEventInfo, zoomActionFor } from './keyboard';
-import { ImeInput, imeFieldGone, imeForCursor, pressKeepsFocus, isImeKey, type ImeScreen } from './ime';
+import { ImeInput, imeFieldGone, imeForCursor, pressKeepsFocus, reseatsOnFocus, isImeKey, type ImeScreen } from './ime';
 import { CopyMemory } from './copyMemory';
 import { startsDrag } from './clickDrag';
 import { ConnectionOverlay } from './connectionOverlay';
@@ -365,6 +365,8 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
 // when it had it (or was just opened from the Command Palette).
 window.addEventListener('focus', () => {
   if (!findBar.contains(document.activeElement)) focusTerminal();
+  // The window is back in front: the input method composes at the cursor again (see reseatsOnFocus).
+  if (reseatsOnFocus(config.host, navigator.userAgent)) window.setTimeout(() => ime?.reseat(80), 150);
 });
 
 /**
