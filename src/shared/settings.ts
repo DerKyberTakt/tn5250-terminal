@@ -347,7 +347,7 @@ tabIcon: '',
   alarm: true,
   keyClick: false,
   errorSound: false,
-  pcCommands: 'ask',
+  pcCommands: 'links',
   subfileScrollBar: false,
 
   keymap: {},

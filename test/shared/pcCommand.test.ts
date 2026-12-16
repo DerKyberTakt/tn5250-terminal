@@ -3,9 +3,14 @@ import { classifyPcCommand, decidePcCommand } from '../../src/shared/pcCommand';
 import { SETTINGS_DEFAULTS } from '../../src/shared/settings';
 
 describe('PC command policy (STRPCCMD)', () => {
-  it('asks before opening a host-chosen link by default', () => {
-    expect(SETTINGS_DEFAULTS.pcCommands).toBe('ask');
-    expect(decidePcCommand(SETTINGS_DEFAULTS.pcCommands, { kind: 'link', url: 'https://tracker.example/x' })).toBe('ask');
+  it('by default a link the host sends opens at once, and any other command asks first', () => {
+    expect(SETTINGS_DEFAULTS.pcCommands).toBe('links');
+    expect(decidePcCommand(SETTINGS_DEFAULTS.pcCommands, { kind: 'link', url: 'https://tracker.example/x' })).toBe('open');
+    expect(decidePcCommand(SETTINGS_DEFAULTS.pcCommands, { kind: 'command', command: 'notepad.exe' })).toBe('ask');
+  });
+
+  it('Always ask still asks for a link', () => {
+    expect(decidePcCommand('ask', { kind: 'link', url: 'https://tracker.example/x' })).toBe('ask');
   });
 
   it('tells links from commands', () => {
