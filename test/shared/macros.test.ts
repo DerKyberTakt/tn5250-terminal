@@ -72,7 +72,7 @@ describe('MacroRecorder hidden fields', () => {
 });
 
 describe('MacroRecorder', () => {
-  it('merges typed characters, follows a host key with a wait for input, drops local actions', () => {
+  it('merges typed characters, drops local actions, and writes no wait after a host key', () => {
     const r = new MacroRecorder();
     for (const ch of 'wrkactjob') r.text(ch);
     r.key('copy');
@@ -85,13 +85,18 @@ describe('MacroRecorder', () => {
     expect(r.finish()).toEqual([
       { type: 'text', text: 'wrkactjob' },
       { type: 'key', action: 'enter' },
-      { type: 'waitInput' },
       { type: 'text', text: '5' },
       { type: 'key', action: 'tab' },
       { type: 'key', action: 'pf3' },
     ]);
-    // The recorder itself keeps the trailing wait; finish() drops it.
-    expect(r.steps[r.steps.length - 1]).toEqual({ type: 'waitInput' });
+    expect(r.steps.some((s) => s.type === 'waitInput')).toBe(false);
+  });
+
+  it('finish drops a wait for input at the end (a macro from before 0.4.0, or one added by hand)', () => {
+    const r = new MacroRecorder();
+    r.key('enter');
+    r.steps.push({ type: 'waitInput' });
+    expect(r.finish()).toEqual([{ type: 'key', action: 'enter' }]);
   });
 });
 
@@ -102,6 +107,37 @@ describe('runMacro', () => {
     const r = await runMacro(macro([{ type: 'text', text: 'wrkactjob' }, { type: 'key', action: 'enter' }, { type: 'waitInput' }, { type: 'key', action: 'pf3' }]), target, instant);
     expect(r).toEqual({ ok: true });
     expect(log).toEqual(['type:wrkactjob', 'press:enter', 'press:pf3']);
+  });
+
+  it('waits for the host after a key it answers, with no step that says so', async () => {
+    // inputAllowed answers: before Enter free; after Enter: locked, locked, free.
+    const { target, log } = fakeTarget({ locked: [false, true, true, false] });
+    const r = await runMacro(macro([{ type: 'text', text: 'wrkactjob' }, { type: 'key', action: 'enter' }, { type: 'text', text: '5' }, { type: 'key', action: 'pf3' }]), target, instant);
+    expect(r).toEqual({ ok: true });
+    expect(log).toEqual(['type:wrkactjob', 'press:enter', 'type:5', 'press:pf3']);
+  });
+
+  it('a key the host does not answer (Tab) is followed at once', async () => {
+    const { target, log } = fakeTarget({ locked: [false] });
+    const r = await runMacro(macro([{ type: 'key', action: 'tab' }, { type: 'text', text: 'x' }]), target, instant);
+    expect(r).toEqual({ ok: true });
+    expect(log).toEqual(['press:tab', 'type:x']);
+  });
+
+  it('the last key of a macro ends it: nothing waits for a host that stays busy', async () => {
+    const { target, log } = fakeTarget({ locked: [true] });
+    let t = 0;
+    const r = await runMacro(macro([{ type: 'key', action: 'enter' }]), target, { ...instant, now: () => (t += 1000), timeoutMs: 5000 });
+    expect(r).toEqual({ ok: true });
+    expect(log).toEqual(['press:enter']);
+  });
+
+  it('names the key when the host stays locked after it', async () => {
+    const { target, log } = fakeTarget({ locked: [true] });
+    let t = 0;
+    const r = await runMacro(macro([{ type: 'key', action: 'enter' }, { type: 'text', text: 'x' }]), target, { ...instant, now: () => (t += 1000), timeoutMs: 5000 });
+    expect(r).toEqual({ ok: false, step: 0, reason: 'the host did not accept input in time' });
+    expect(log).toEqual(['press:enter']);
   });
 
   it('does not wait forever for a host that answered before the macro looked', async () => {

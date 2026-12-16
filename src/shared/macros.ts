@@ -33,7 +33,7 @@ export function newMacroId(): string {
   return `m${Date.now().toString(36)}${Math.floor(Math.random() * 46656).toString(36)}`;
 }
 
-/** Keys the host answers: the recorder waits for input after each of them. */
+/** Keys the host answers: playback waits for the answer after each of them (see runMacro). */
 export const AID_ACTIONS: ReadonlySet<KeyAction> = new Set<KeyAction>([
   'enter', 'pageUp', 'pageDown', 'clear', 'help', 'attn', 'sysreq', 'print', 'testRequest',
   'pf1', 'pf2', 'pf3', 'pf4', 'pf5', 'pf6', 'pf7', 'pf8', 'pf9', 'pf10', 'pf11', 'pf12',
@@ -127,8 +127,10 @@ export function cursorInHiddenField(screen: { cursor: number; fieldAt(addr: numb
 
 /**
  * Collects what the user does in a session into steps: consecutive characters become
- * one text step, a key the host answers is followed by a wait for input, local actions
- * (copy, paste, print screen, rule line) are left out.
+ * one text step, local actions (copy, paste, print screen, rule line) are left out. A key
+ * the host answers is one step and nothing more: playback waits for the answer by itself,
+ * so the list reads as what was typed. (Until 0.4.0 / 0.3.0 a Wait for input step was
+ * written after every such key; those macros play as before.)
  */
 export class MacroRecorder {
   readonly steps: MacroStep[] = [];
@@ -177,10 +179,9 @@ export class MacroRecorder {
     if (LOCAL_ACTIONS.has(action)) return;
     this.lastInputAt = this.now();
     this.steps.push({ type: 'key', action });
-    if (AID_ACTIONS.has(action)) this.steps.push({ type: 'waitInput' });
   }
 
-  /** A trailing wait for input is of no use; the macro ends when its last key is sent. */
+  /** The steps so far. A trailing wait for input is of no use: the macro ends when its last key is sent. */
   finish(): MacroStep[] {
     const steps = [...this.steps];
     while (steps.length && steps[steps.length - 1]?.type === 'waitInput') steps.pop();
@@ -301,6 +302,13 @@ export async function runMacro(macro: Macro, target: MacroTarget, options: RunOp
     return true;
   };
 
+  /** The host has answered the key that was just sent: the keyboard was locked and is free again. */
+  const hostAnswered = async (): Promise<boolean> => {
+    await waitUntil(() => !target.inputAllowed(), busyGraceMs);
+    return waitUntil(() => target.inputAllowed(), timeoutMs);
+  };
+  const waits = (step: MacroStep | undefined): boolean => step?.type === 'waitInput' || step?.type === 'waitText' || step?.type === 'wait';
+
   for (let i = 0; i < macro.steps.length; i++) {
     if (stopped()) return { ok: false, step: i, reason: 'stopped' };
     const step = macro.steps[i] as MacroStep;
@@ -311,13 +319,18 @@ export async function runMacro(macro: Macro, target: MacroTarget, options: RunOp
         break;
       case 'key':
         target.press(step.action);
+        // A key the host answers: what follows waits for the answer, so a macro never types
+        // into a locked keyboard. A step that waits itself (a macro recorded before 0.4.0 has
+        // Wait for input there) does the waiting instead, and the last key of a macro ends it.
+        if (AID_ACTIONS.has(step.action) && i + 1 < macro.steps.length && !waits(macro.steps[i + 1]) && !(await hostAnswered())) {
+          return { ok: false, step: i, reason: stopped() ? 'stopped' : 'the host did not accept input in time' };
+        }
         break;
       case 'wait':
         await sleep(step.ms);
         break;
       case 'waitInput':
-        await waitUntil(() => !target.inputAllowed(), busyGraceMs);
-        if (!(await waitUntil(() => target.inputAllowed(), timeoutMs))) {
+        if (!(await hostAnswered())) {
           return { ok: false, step: i, reason: stopped() ? 'stopped' : 'the host did not accept input in time' };
         }
         break;
