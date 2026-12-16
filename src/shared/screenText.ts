@@ -398,14 +398,14 @@ export function wholeWideCharacters(s: Pick<ScreenSnapshot, 'rows' | 'cols' | 't
  * nulls and non-display cells are blanks, the second cell of a double-byte character adds
  * nothing (a double-byte character is copied once), and trailing blanks are dropped on request.
  */
-export function cellsText(s: Pick<ScreenSnapshot, 'cols' | 'text'>, r: CellRect, nondisplay: (idx: number) => boolean, trimTrailing = true): string {
+export function cellsText(s: Pick<ScreenSnapshot, 'cols' | 'text'>, r: CellRect, nondisplay: (idx: number) => boolean, trimTrailing = true, leaveOut?: ReadonlySet<number>): string {
   const lines: string[] = [];
   for (let row = r.row1; row <= r.row2; row++) {
     let line = '';
     for (let col = r.col1; col <= r.col2; col++) {
       const idx = row * s.cols + col;
       const ch = s.text.charAt(idx);
-      if (ch === WIDE_CONT) continue;
+      if (ch === WIDE_CONT || leaveOut?.has(idx)) continue;
       line += ch === NULL || nondisplay(idx) ? ' ' : ch;
     }
     lines.push(trimTrailing ? line.trimEnd() : line);

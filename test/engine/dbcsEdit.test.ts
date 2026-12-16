@@ -149,11 +149,11 @@ describe('open field (O): SO and SI are put in and taken out by the terminal', (
     expect(hex(r.bytes)).toBe('c1 0e 45 66 0f c2 00 00');
   });
 
-  it('a double-byte character typed over a single-byte one replaces it and needs three positions more', () => {
+  it('a double-byte character typed over single-byte text takes the single-byte characters it needs the positions of', () => {
     const r = ok(new DbcsField('mixed', bytes('c1 c2 0e 45 66 0f 00 00 00 00')).type(0, KB, false));
-    // A becomes the character; it joins nothing, B separates it from the run.
-    expect(hex(r.bytes)).toBe('0e 45 89 0f c2 0e 45 66 0f 00');
-    expect(new DbcsField('mixed', bytes('c1 c2 0e 45 66 0f 00 00')).type(0, KB, false)).toEqual({ ok: false, error: 'room' });
+    // A and B go: SO and the character stand where they stood, and it joins the run behind them.
+    expect(hex(r.bytes)).toBe('0e 45 89 45 66 0f 00 00 00 00');
+    expect(hex(ok(new DbcsField('mixed', bytes('c1 c2 0e 45 66 0f 00 00')).type(0, KB, false)).bytes)).toBe('0e 45 89 45 66 0f 00 00');
   });
 
   it('typed over the single-byte character next to a run, it joins the run', () => {
@@ -164,7 +164,9 @@ describe('open field (O): SO and SI are put in and taken out by the terminal', (
   it('blanks at the end give way when room is needed, characters do not', () => {
     const r = ok(new DbcsField('mixed', bytes('c1 40 40 40 40 40')).type(1, KA, false));
     expect(hex(r.bytes)).toBe('c1 0e 45 66 0f 40');
-    expect(new DbcsField('mixed', bytes('c1 c2 c1 c2 c1 c2')).type(1, KA, false)).toEqual({ ok: false, error: 'room' });
+    // Characters give way too, in replace mode, as far as the field reaches.
+    expect(hex(ok(new DbcsField('mixed', bytes('c1 c2 c1 c2 c1 c2')).type(1, KA, false)).bytes)).toBe('c1 0e 45 66 0f c2');
+    expect(new DbcsField('mixed', bytes('c1 c2 c1 c2 c1 c2')).type(4, KA, false)).toEqual({ ok: false, error: 'room' });
   });
 
   it('insert mode puts the character in front of the one under the cursor', () => {
@@ -221,5 +223,54 @@ describe('open field (O): SO and SI are put in and taken out by the terminal', (
     const f = new DbcsField('mixed', bytes('c1 0e 45 66 45 89'));
     expect(f.wellFormed).toBe(true);
     expect(f.items.length).toBe(3);
+  });
+});
+
+describe('DBCS-open field (O), replace mode over single-byte text: the positions are overwritten, the text does not grow', () => {
+  const full = (n: number): Uint8Array => Uint8Array.from({ length: n }, () => 0xe7);
+  const xs = (n: number): string => ' e7'.repeat(n);
+
+  it('a double-byte character over single-byte text takes four positions: SO, the character, SI', () => {
+    const r = ok(new DbcsField('mixed', full(16)).type(0, KA, false));
+    expect(hex(r.bytes)).toBe('0e 45 66 0f' + xs(12));
+    expect(r.cursor).toBe(3);
+    expect(r.full).toBe(false);
+  });
+
+  it('the next one, typed on the SI, takes two more', () => {
+    const r = ok(new DbcsField('mixed', bytes('0e 45 66 0f' + xs(12))).type(3, KB, false));
+    expect(hex(r.bytes)).toBe('0e 45 66 45 89 0f' + xs(10));
+    expect(r.cursor).toBe(5);
+  });
+
+  it('a word of five characters over a full field of single-byte text', () => {
+    let b: Uint8Array = full(16);
+    let cursor = 0;
+    for (let i = 0; i < 5; i++) {
+      const r = ok(new DbcsField('mixed', b).type(cursor, i % 2 ? KB : KA, false));
+      b = r.bytes;
+      cursor = r.cursor;
+    }
+    expect(hex(b)).toBe('0e 45 66 45 89 45 66 45 89 45 66 0f' + xs(4));
+    expect(cursor).toBe(11);
+  });
+
+  it('in the middle of single-byte text, and where the text has room after it', () => {
+    expect(hex(ok(new DbcsField('mixed', bytes('c1 c2 c1 c2 c1 c2 c1 c2')).type(2, KA, false)).bytes)).toBe('c1 c2 0e 45 66 0f c1 c2');
+    expect(hex(ok(new DbcsField('mixed', bytes('c1 c2 c1 c2 00 00 00 00')).type(0, KA, false)).bytes)).toBe('0e 45 66 0f 00 00 00 00');
+  });
+
+  it('single-byte text between two runs goes, and the runs become one', () => {
+    const r = ok(new DbcsField('mixed', bytes('0e 45 66 0f c1 0e 45 89 0f')).type(3, KB, false));
+    expect(hex(r.bytes)).toBe('0e 45 66 45 89 45 89 0f 00');
+  });
+
+  it('with fewer than four positions to the end of a full field it is refused', () => {
+    expect(new DbcsField('mixed', full(8)).type(6, KA, false)).toEqual({ ok: false, error: 'room' });
+  });
+
+  it('insert mode still moves the text along, and is refused in a full field', () => {
+    expect(new DbcsField('mixed', full(8)).type(0, KA, true)).toEqual({ ok: false, error: 'room' });
+    expect(hex(ok(new DbcsField('mixed', bytes('c1 c2 00 00 00 00 00 00')).type(0, KA, true)).bytes)).toBe('0e 45 66 0f c1 c2 00 00');
   });
 });

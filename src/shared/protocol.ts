@@ -12,6 +12,12 @@ export interface SnapshotField {
   start: number;
   length: number;
   bypass: boolean;
+  /**
+   * What the field takes, for the input method of a double-byte session: 'dbcs' double-byte
+   * text only (DDS types J and G), 'mixed' both kinds (E and O), 'kana' single-byte text with
+   * the Katakana shift. Absent for every other field.
+   */
+  takes?: 'dbcs' | 'mixed' | 'kana';
 }
 
 /** A GUI window the host created (enhanced 5250 Create Window); the rectangle includes the border. */
@@ -99,6 +105,11 @@ export interface ScreenSnapshot {
   paged?: 1 | -1;
   /** Grid lines of a double-byte display (DDS GRDLIN, GRDBOX); absent when there are none. */
   grid?: SnapshotGridRun[];
+  /**
+   * Double-byte display: the cells that hold a shift-out or shift-in character, in ascending
+   * order. They show as blanks in `text`; absent when the screen has none.
+   */
+  shifts?: number[];
 }
 
 /**
@@ -208,6 +219,12 @@ export type WebviewToHost =
   | { type: 'cancelReconnect' }
   | { type: 'printScreen' }
   | { type: 'openUrl'; url: string }
+  /**
+   * Double-byte session: the cursor came into a field that takes only double-byte text (open
+   * the input method) or only single-byte text (close it). The desktop app does it on Windows;
+   * every other host drops the message.
+   */
+  | { type: 'ime'; open: boolean }
   | { type: 'log'; message: string };
 
 export const DEFAULT_OIA: OiaState = {

@@ -10,7 +10,8 @@ export type HostKind = 'vscode' | 'desktop';
 type Key = keyof TerminalSettings;
 
 const HOST_LACKS: Record<HostKind, readonly Key[]> = {
-  vscode: [],
+  // Opening and closing the input method is a call to the operating system: the desktop app only.
+  vscode: ['dbcsImeAuto'],
   // Kerberos sign-on gets its ticket through the extension host (SSPI / GSSAPI).
   desktop: ['kerberosSignon', 'kerberosDnsLookup'],
 };

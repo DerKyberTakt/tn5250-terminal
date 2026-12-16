@@ -4,7 +4,8 @@ import { classifyKey, keyName, type Keymap } from '../shared/keymap';
 import { doubleClickRange, fieldRanges, hotspotAt, tripleClickRange, urlAt } from '../shared/screenText';
 import { SETTINGS_DEFAULTS, effectiveKeymap } from '../shared/settings';
 import { ModifierTap, isBareModifier, isPassThrough, toKeyEventInfo, zoomActionFor } from './keyboard';
-import { ImeInput, isImeKey } from './ime';
+import { ImeInput, imeFieldGone, imeForCursor, pressKeepsFocus, reseatsOnFocus, isImeKey, type ImeScreen } from './ime';
+import { CopyMemory } from './copyMemory';
 import { startsDrag } from './clickDrag';
 import { ConnectionOverlay } from './connectionOverlay';
 import { FindBar } from './findBar';
@@ -47,6 +48,7 @@ let config: TerminalConfig = { settings: SETTINGS_DEFAULTS, keyOverlay: false, h
 // method, which needs a text element under the keyboard focus (see ime.ts). Made when the
 // session's settings say double-byte; a single-byte session keeps the focus on the terminal.
 let ime: ImeInput | undefined;
+const copyMemory = new CopyMemory();
 /** Where the cursor is, for the input method's text element. */
 let screenCursor: { row: number; col: number } | undefined;
 function syncIme(): void {
@@ -70,7 +72,41 @@ function syncIme(): void {
   });
   // A click on the screen gives the focus to the terminal element: it belongs to the text element.
   terminal.addEventListener('focus', () => ime?.focus());
+  // A press anywhere in the page leaves the focus on the text element (see pressKeepsFocus).
+  document.addEventListener(
+    'mousedown',
+    (e) => {
+      if (!pressKeepsFocus(e.target instanceof Element ? e.target : null, true)) return;
+      e.preventDefault();
+      ime?.focus();
+    },
+    true,
+  );
   if (document.activeElement === terminal) ime.focus();
+}
+// The input method follows the field the cursor is in, as in IBM's clients (see
+// imeForCursor). Asked for once when the cursor comes into a field, so a switch by hand lasts
+// while the cursor stays there, and never while text is being composed. Only the desktop app
+// on Windows can do it: every other host drops the message.
+let imeAsked = '';
+/** The field the input method was opened for, -1 when it was not opened from here. */
+let imeOpenedFor = -1;
+function syncImeState(s: ImeScreen): void {
+  if (!ime || !config.settings.dbcsImeAuto || ime.isComposing) return;
+  const want = imeForCursor(s);
+  // Opened for a field of a screen that is gone: closed again, unless the new field decides.
+  if (imeOpenedFor >= 0 && want.open === undefined && imeFieldGone(s, imeOpenedFor)) {
+    imeOpenedFor = -1;
+    imeAsked = `${want.field}:${want.open}`;
+    post({ type: 'ime', open: false });
+    return;
+  }
+  const key = `${want.field}:${want.open}`;
+  if (key === imeAsked) return;
+  imeAsked = key;
+  if (want.open === undefined) return;
+  imeOpenedFor = want.open ? want.field : -1;
+  post({ type: 'ime', open: want.open });
 }
 /** The keyboard focus goes to the screen: to the input method's text element in a double-byte session. */
 function focusTerminal(): void {
@@ -283,6 +319,7 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
       renderer.setScreen(msg.screen);
       screenCursor = msg.screen.cursor;
       ime?.place();
+      syncImeState(msg.screen);
       findBar.refresh();
       renderOia();
       break;
@@ -328,6 +365,8 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
 // when it had it (or was just opened from the Command Palette).
 window.addEventListener('focus', () => {
   if (!findBar.contains(document.activeElement)) focusTerminal();
+  // The window is back in front: the input method composes at the cursor again (see reseatsOnFocus).
+  if (reseatsOnFocus(config.host, navigator.userAgent)) window.setTimeout(() => ime?.reseat(80), 150);
 });
 
 /**
@@ -837,13 +876,21 @@ window.addEventListener('mouseup', (e) => {
 
 /** Copies the selection (or the whole screen) through the host clipboard. */
 function copySelection(): void {
-  post({ type: 'copy', text: renderer.selectedText(config.settings.copyTrimTrailing) });
+  post({ type: 'copy', text: copiedText() });
   if (!config.settings.copyKeepSelection) renderer.clearSelection();
 }
 
+/** The selection for the clipboard; what it is when typed back into a field is remembered (see CopyMemory). */
+function copiedText(): string {
+  const { shown, typed } = renderer.selectedTexts(config.settings.copyTrimTrailing);
+  copyMemory.copied(shown, typed);
+  return shown;
+}
+
 /** Hands clipboard text to the engine, which pastes it as a block at the cursor with the paste settings. */
-function pasteText(text: string): void {
-  if (!text) return;
+function pasteText(clipboard: string): void {
+  if (!clipboard) return;
+  const text = copyMemory.forPaste(clipboard);
   const st = config.settings;
   post({
     type: 'pasteText',
@@ -923,7 +970,7 @@ document.addEventListener('paste', (e) => {
 // the selection, or the whole screen, as the Copy key does.
 document.addEventListener('copy', (e) => {
   if (findBar.contains(e.target) || !lastScreen || !e.clipboardData) return;
-  e.clipboardData.setData('text/plain', renderer.selectedText(config.settings.copyTrimTrailing));
+  e.clipboardData.setData('text/plain', copiedText());
   e.preventDefault();
   if (!config.settings.copyKeepSelection) renderer.clearSelection();
 });

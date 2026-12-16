@@ -40,6 +40,12 @@ export interface TerminalSettings {
   dbcs: boolean;
   /** The host code page of the double-byte language: 930, 939, 1399 (Japanese), 933, 1364 (Korean), 935, 1388 (Simplified Chinese), 937, 1371 (Traditional Chinese). */
   dbcsCodePage: number;
+  /**
+   * Double-byte session, desktop app on Windows: the input method (IME) is opened when the
+   * cursor comes into a field that takes only double-byte text or has the Katakana shift,
+   * and closed in every other single-byte field, as in IBM's clients.
+   */
+  dbcsImeAuto: boolean;
   autoConnect: boolean;
   autoReconnect: boolean;
   connectTimeoutSeconds: number;
@@ -221,6 +227,7 @@ export const SETTINGS_DEFAULTS: TerminalSettings = {
   keyboardType: '',
   dbcs: false,
   dbcsCodePage: 930,
+  dbcsImeAuto: true,
   autoConnect: true,
   autoReconnect: false,
   connectTimeoutSeconds: 15,

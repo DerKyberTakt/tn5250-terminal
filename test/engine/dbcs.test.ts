@@ -182,6 +182,31 @@ describe('double-byte beta: mixed data on the screen', () => {
     expect(s.screen.buffer[2 * 80 + 4]).toBe(0x0e);
   });
 
+  it('the snapshot names the cells of the shift characters; a copy that leaves them out is the text as it is typed', () => {
+    const { s } = session(930);
+    s.processor.process(wtd(SBA(3, 2), [0xc1, ...mixed(930, '日'), 0xc2, ...mixed(930, '本'), 0xc3]));
+    const snap = s.snapshot();
+    const at = 2 * 80 + 1;
+    expect(snap.shifts).toEqual([at + 1, at + 4, at + 6, at + 9]);
+    const rect = { row1: 2, col1: 1, row2: 2, col2: 11 };
+    expect(cellsText(snap, rect, () => false)).toBe('A 日 B 本 C');
+    expect(cellsText(snap, rect, () => false, true, new Set(snap.shifts))).toBe('A日B本C');
+    // A single-byte session has no such cells.
+    expect(new Session5250({ codePage: 37 }, { send: () => undefined }).snapshot().shifts).toBeUndefined();
+  });
+
+  it('the snapshot says what each field takes, for the input method', () => {
+    const { s } = session(930);
+    // J, G, E, O, a Katakana field (FFW shift 100), a plain field and an unknown double-byte word.
+    const katakana = [0x1d, 0x44, 0x00, 0x20, 0x00, 0x06];
+    s.processor.process(
+      wtd(SBA(2, 1), SF(6, 0x8200), SBA(3, 1), SF(6, 0x8220), SBA(4, 1), SF(6, 0x8240), SBA(5, 1), SF(6, 0x8280), SBA(6, 1), katakana, SBA(7, 1), SF(6), SBA(8, 1), SF(6, 0x82c0)),
+    );
+    expect(s.snapshot().fields.map((f) => f.takes)).toEqual(['dbcs', 'dbcs', 'mixed', 'mixed', 'kana', undefined, 'mixed']);
+    // A plain field carries no such word at all: the snapshot of a single-byte screen is as before.
+    expect('takes' in (s.snapshot().fields[5] as object)).toBe(false);
+  });
+
   it('Korean (933): two characters between SO and SI', () => {
     const { s } = session(933);
     s.processor.process(wtd(SBA(1, 1), mixed(933, '한글')));

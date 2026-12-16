@@ -277,6 +277,7 @@ export class DbcsField {
     } else if (this.mode === 'mixed' && where === 'shiftIn' && item.d) {
       // On the SI of a run: the run grows.
       items.splice(pos, 0, item);
+      if (!insert) this.overwrite(items, pos);
     } else if (this.mode === 'mixed' && where === 'shiftOut' && !item.d) {
       // On the SO of a run: single-byte text goes in front of the run.
       items.splice(pos, 0, item);
@@ -284,8 +285,35 @@ export class DbcsField {
       items.splice(pos, 0, item);
     } else {
       items[pos] = item;
+      this.overwrite(items, pos);
     }
     return this.result(items, at + 1, at + 1);
+  }
+
+  /** The positions a list of items takes in a mixed field, shift bytes included. */
+  private span(items: DbcsItem[]): number {
+    let n = 0;
+    let double = false;
+    for (const it of items) {
+      if (it.d !== double) n += 1;
+      double = it.d;
+      n += it.d ? 2 : 1;
+    }
+    return double ? n + 1 : n;
+  }
+
+  /**
+   * Replace mode in a mixed field: a double-byte character typed over single-byte text takes
+   * more positions than the character it replaces (SO and SI as well as its two bytes). It is
+   * typed over the single-byte characters that follow, as IBM's clients do, so the text does
+   * not grow: they go, one by one, until the text is as long as it was. A double-byte
+   * character that follows is never given up; the text then grows by what is missing, where
+   * the field has the room.
+   */
+  private overwrite(items: DbcsItem[], at: number): void {
+    if (this.mode !== 'mixed' || !(items[at] as DbcsItem).d) return;
+    const was = this.span(this.items);
+    while (items.length > at + 1 && !(items[at + 1] as DbcsItem).d && this.span(items) > was) items.splice(at + 1, 1);
   }
 
   /** Delete: the character at the position goes, what follows moves up. */

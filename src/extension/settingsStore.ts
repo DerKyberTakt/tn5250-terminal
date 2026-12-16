@@ -27,6 +27,7 @@ const DEFAULT_KEYS: Record<keyof TerminalSettings, string | undefined> = {
   keyboardType: 'connection.keyboardType',
   dbcs: 'connection.dbcs',
   dbcsCodePage: 'connection.dbcsCodePage',
+  dbcsImeAuto: undefined,
   autoConnect: 'connection.autoConnect',
   autoReconnect: 'connection.autoReconnect',
   connectTimeoutSeconds: 'connection.connectTimeoutSeconds',
