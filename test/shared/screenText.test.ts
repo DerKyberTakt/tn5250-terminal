@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decoratedFieldCells, quotedSpans, tripleClickRange, expandTabs, fieldRanges, hotspotAt, isSignonScreen, markedFieldRanges, keyLabelsIn, urlAt, urlsIn, visibleRows, wordAt, doubleClickRange } from '../../src/shared/screenText';
+import { decoratedFieldCells, quotedSpans, tripleClickRange, expandTabs, fieldRanges, hotspotAt, hotspotForClick, isSignonScreen, markedFieldRanges, keyLabelsIn, urlAt, urlsIn, visibleRows, wordAt, doubleClickRange } from '../../src/shared/screenText';
 import { SETTINGS_DEFAULTS, buildTitle, copySessionAt, diffSettings, resolveSettings } from '../../src/shared/settings';
 
 describe('fieldRanges', () => {
@@ -228,5 +228,43 @@ describe('isSignonScreen', () => {
     expect(isSignonScreen('\n\n          Sign on\n')).toBe(true);
     expect(isSignonScreen('     Main Menu\n     User  . . . :   USER1')).toBe(false);
     expect(isSignonScreen('\n\n\n\n     Sign On')).toBe(false);
+  });
+});
+
+describe('the hotspot a click means', () => {
+  const all = { pf: true, fp: true, f: true, number: true };
+  //            0         1         2         3
+  //            0123456789012345678901234567890123456
+  const keys = ' F3=Exit   F4=Prompt   F9=Retrieve   F12=Cancel';
+
+  it('on the label: as before', () => {
+    expect(hotspotForClick(keys, 23, all)).toEqual({ kind: 'key', action: 'pf9', start: 23, length: 2 });
+    expect(hotspotForClick(keys, 30, all)).toEqual({ kind: 'key', action: 'pf9', start: 23, length: 2 });
+  });
+
+  it('on the blank right before the label: the left rim of its button', () => {
+    expect(hotspotAt(keys, 22, all)).toBeUndefined();
+    expect(hotspotForClick(keys, 22, all)).toEqual({ kind: 'key', action: 'pf9', start: 23, length: 2 });
+    expect(hotspotForClick(keys, 0, all)).toEqual({ kind: 'key', action: 'pf3', start: 1, length: 2 });
+  });
+
+  it('on the blank right after a word: that word, as it always was', () => {
+    expect(hotspotForClick(keys, 8, all)).toEqual({ kind: 'key', action: 'pf3', start: 1, length: 2 });
+    expect(hotspotForClick('     1. User tasks', 7, all)).toEqual({ kind: 'option', text: '1', start: 5, length: 2 });
+  });
+
+  it('a blank that touches no label belongs to no key', () => {
+    expect(hotspotForClick(keys, 21, all)).toBeUndefined();
+    expect(hotspotForClick(keys, 9, all)).toBeUndefined();
+  });
+
+  it('a menu number has no button: the blank before it is not the number', () => {
+    expect(hotspotForClick('     1. User tasks', 5, all)).toEqual({ kind: 'option', text: '1', start: 5, length: 2 });
+    expect(hotspotForClick('     1. User tasks', 4, all)).toBeUndefined();
+  });
+
+  it('function keys switched off, or a column before the line: nothing', () => {
+    expect(hotspotForClick(keys, 22, { ...all, f: false })).toBeUndefined();
+    expect(hotspotForClick(keys, -1, all)).toBeUndefined();
   });
 });
