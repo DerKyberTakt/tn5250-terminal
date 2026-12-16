@@ -202,7 +202,7 @@ function toggleRuleLine(): void {
 function applyConfig(): void {
   const st = config.settings;
   const root = document.documentElement.style;
-  keymap = effectiveKeymap(st.keymap ?? {});
+  keymap = effectiveKeymap(st.keymap ?? {}, config.host);
   renderer.setTheme({
     background: st.colorBackground,
     cursor: st.colorCursor,

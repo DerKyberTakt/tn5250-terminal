@@ -1317,7 +1317,7 @@ function renderFieldInner(f: FieldSpec): HTMLElement | undefined {
  */
 function renderKeyTables(query: string): HTMLElement[] {
   const q = query.trim().toLowerCase();
-  const map = effectiveKeymap(values.keymap);
+  const map = effectiveKeymap(values.keymap, hostKind);
   const keysFor = (action: KeyAction): string[] => Object.entries(map).filter(([, a]) => a === action).map(([k]) => k);
   // "key:F1" (a click on the visual keyboard) keeps the functions bound to that key cap, not every name containing "f1".
   const code = query.trim().startsWith('key:') ? query.trim().slice(4) : undefined;
@@ -1387,7 +1387,7 @@ function actionLabel(action: KeyAction): string {
  * pf13) does not count as a key the user has.
  */
 function missingDefaults(): Array<{ action: KeyAction; label: string; keys: string[] }> {
-  const effective = effectiveKeymap(values.keymap);
+  const effective = effectiveKeymap(values.keymap, hostKind);
   const overridden = new Set(Object.values(values.keymap));
   const out: Array<{ action: KeyAction; label: string; keys: string[] }> = [];
   for (const g of KEY_ACTION_GROUPS) {
@@ -1454,7 +1454,7 @@ function shiftOnLetterNote(name: string): string {
 function assignKey(name: string, note?: string): void {
   if (!capturing) return;
   const action = capturing;
-  const previous = effectiveKeymap(values.keymap)[name];
+  const previous = effectiveKeymap(values.keymap, hostKind)[name];
   const before = values.keymap;
   values.keymap = { ...values.keymap, [name]: action };
   unignoreWarning(action);
@@ -1488,7 +1488,7 @@ function setKeyDown(code: string, down: boolean): void {
  */
 function renderVisualKeyboard(search: HTMLInputElement): HTMLElement {
   const vk = el('div', 'vk');
-  const map = effectiveKeymap(values.keymap);
+  const map = effectiveKeymap(values.keymap, hostKind);
   let keyboard: HTMLElement;
   let bar: HTMLElement;
   const refresh = (): void => {

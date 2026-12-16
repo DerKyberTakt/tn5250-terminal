@@ -526,9 +526,15 @@ export function reloadPlan<T>(
   return out;
 }
 
-/** The effective keymap: ACS layout with the session's overrides applied. */
-export function effectiveKeymap(overrides: Record<string, KeyAction | null>): Keymap {
-  const map: Keymap = { ...ACS_KEYMAP };
+/**
+ * Keys the desktop app binds on top of the ACS layout. In VS Code they belong to the editor
+ * (Ctrl+P is Quick Open there) and stay unbound, so they pass through to it.
+ */
+export const DESKTOP_KEYMAP: Keymap = { 'Ctrl+P': 'printScreen', 'Meta+P': 'printScreen' };
+
+/** The effective keymap: ACS layout (plus the desktop app's own keys there) with the session's overrides applied. */
+export function effectiveKeymap(overrides: Record<string, KeyAction | null>, host: 'vscode' | 'desktop' = 'vscode'): Keymap {
+  const map: Keymap = host === 'desktop' ? { ...ACS_KEYMAP, ...DESKTOP_KEYMAP } : { ...ACS_KEYMAP };
   for (const [key, action] of Object.entries(overrides)) {
     if (action === null) delete map[key];
     else map[key] = action;

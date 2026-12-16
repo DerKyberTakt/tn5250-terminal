@@ -22,6 +22,16 @@ describe('settings', () => {
     expect(effectiveKeymap({})).toEqual(ACS_KEYMAP);
   });
 
+  it("the desktop app prints the screen on Ctrl+P and Cmd+P; in VS Code those keys stay the editor's", () => {
+    expect(effectiveKeymap({}, 'desktop')['Ctrl+P']).toBe('printScreen');
+    expect(effectiveKeymap({}, 'desktop')['Meta+P']).toBe('printScreen');
+    expect(effectiveKeymap({}, 'vscode')['Ctrl+P']).toBeUndefined();
+    expect(effectiveKeymap({})['Ctrl+P']).toBeUndefined();
+    // The user's own choice wins on the desktop too: another action, or none.
+    expect(effectiveKeymap({ 'Ctrl+P': 'pf9' }, 'desktop')['Ctrl+P']).toBe('pf9');
+    expect(effectiveKeymap({ 'Ctrl+P': null }, 'desktop')['Ctrl+P']).toBeUndefined();
+  });
+
   it('lists the connection fields that changed, with readable rows', () => {
     const before = { ...SETTINGS_DEFAULTS, host: 'pub400.com' };
     const after = { ...before, screenSize: '27x132' as const, colorGreen: '#00ff00', tls: true };
