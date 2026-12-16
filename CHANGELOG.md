@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.15 - unreleased
+- Host code page 424 (Hebrew) is in the Host code page list, made from IBM's table like the other single-byte pages. Not done: text is shown in the order the host sends it (no right-to-left handling), there is no Hebrew keyboard layer, and no tester has used it yet.
+
 ## 0.2.14 - 2026-12-15
 - Double-byte display (beta): grid lines stay when the host clears the screen. A program that writes its grid record first and then a record that clears the screen (Clear Unit) showed no lines at all: the terminal emptied the grid buffer with the screen. A display does not: the host clears the buffer with its own order (Draw/Erase Grid Lines with the clear flag, which it also sends when the program ends), and a change of the screen size empties it. Found by a tester whose screen showed its lines in IBM's clients; checked against an IBM i 7.5 host with a program that writes in that order.
 - Double-byte display (beta): a double-byte character typed or pasted over single-byte text in an open field (DDS type O), in replace mode. It was refused with 0012 in a field that was full of single-byte text, because the shift-out and shift-in characters it needs were added to the text. It now goes over the text, as in IBM's clients: the first character takes four positions (SO, the character, SI), each following one two more, and the single-byte characters in those positions go. A double-byte character that follows is never given up. With fewer positions left than the character needs, 0012 as before. Insert mode is unchanged.

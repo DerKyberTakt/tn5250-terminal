@@ -3,7 +3,7 @@ import { CodePage, UNPRINTABLE } from '../../src/engine/codepage';
 import { hostNls } from '../../src/engine/nls';
 import { readUcmFixture } from '../helpers/ucm';
 
-const TIER1 = [290, 833, 836, 838, 1027, 1112, 1122, 1123, 1130, 1132, 1154, 1155, 1156, 1157, 1158, 1160, 1164, 28709];
+const TIER1 = [290, 424, 833, 836, 838, 1027, 1112, 1122, 1123, 1130, 1132, 1154, 1155, 1156, 1157, 1158, 1160, 1164, 28709];
 const EARLIER = [
   37, 273, 277, 278, 280, 284, 285, 297, 500, 870, 871, 875, 1025, 1026, 1140, 1141, 1142, 1143, 1144, 1145, 1146, 1147, 1148, 1149, 1153,
 ];
@@ -73,16 +73,32 @@ describe('tier 1 single-byte host code pages (generated from IBM tables as ICU p
     expect(CodePage.get(1157).decode(0x5a)).toBe('€');
     expect(CodePage.get(1158).decode(0xe1)).toBe('€');
     expect(CodePage.get(1160).decode(0xfe)).toBe('€');
+    expect(CodePage.get(424).decode(0x41)).toBe('א');
+    expect(CodePage.get(424).decode(0x71)).toBe('ת');
     expect(CodePage.get(838).decode(0x42)).toBe('ก');
     expect(CodePage.get(1132).decode(0x42)).toBe('ກ');
     expect(CodePage.get(290).decode(0x81)).toBe('ｱ');
     expect(CodePage.get(1027).decode(0xb2)).toBe('¥');
     expect(CodePage.get(28709).decode(0x4a)).toBe('¢');
     // the Latin letters are where every EBCDIC page keeps them
-    for (const c of [1112, 1122, 1123, 1130, 1154, 1155, 1156, 1157, 1158, 1160, 1164, 28709]) {
+    for (const c of [424, 1112, 1122, 1123, 1130, 1154, 1155, 1156, 1157, 1158, 1160, 1164, 28709]) {
       expect(CodePage.get(c).decode(0xc1)).toBe('A');
       expect(CodePage.get(c).decode(0xf0)).toBe('0');
     }
+  });
+
+  it('424 Hebrew: the 27 letters alef to tav decode to U+05D0..U+05EA and encode back to their bytes', () => {
+    const cp = CodePage.get(424);
+    const letters = readUcmFixture(424).filter((e) => e.bytes.length === 1 && e.code >= 0x05d0 && e.code <= 0x05ea);
+    expect(letters.map((e) => e.code).sort((x, y) => x - y)).toEqual(Array.from({ length: 27 }, (_, i) => 0x05d0 + i));
+    for (const e of letters) {
+      const b = e.bytes[0] ?? -1;
+      expect(cp.decode(b), `byte ${b.toString(16)}`).toBe(String.fromCodePoint(e.code));
+      expect(cp.encode(String.fromCodePoint(e.code))).toBe(b);
+    }
+    // the Latin letters stay where every EBCDIC page has them
+    expect(cp.decode(0xc1)).toBe('A');
+    expect(cp.decode(0x81)).toBe('a');
   });
 
   it('a second place of a character (Thai pages) decodes but the character encodes to its own byte', () => {

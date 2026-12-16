@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const TIER1 = [290, 833, 836, 838, 1027, 1112, 1122, 1123, 1130, 1132, 1154, 1155, 1156, 1157, 1158, 1160, 1164, 28709];
+export const TIER1 = [290, 424, 833, 836, 838, 1027, 1112, 1122, 1123, 1130, 1132, 1154, 1155, 1156, 1157, 1158, 1160, 1164, 28709];
 
 // Double-byte host code pages: the table file ICU publishes for each (the mixed page: single
 // byte, SO ... SI double-byte). Names as listed in the research digest (item 6c).
