@@ -2017,7 +2017,8 @@ function finishSave(): void {
   }
   refreshChrome();
   renderButtons();
-  toast('Settings saved.');
+  // A host that tells of the save itself (the desktop app's own toast) marks the page: one notice, not two.
+  if (!document.documentElement.hasAttribute('data-host-notices')) toast('Settings saved.');
 }
 
 /** The host answered Save Agent Settings (more than once while VS Code writes them): the page is clean again. */
