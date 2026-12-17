@@ -96,10 +96,18 @@ const NUL = String.fromCharCode(0);
 const LF = String.fromCharCode(10);
 const RECONNECT_DELAYS_MS = [2000, 5000, 10000, 20000, 30000];
 
+/** The two hex digits of every byte value. */
+const HEX_PAIRS = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
+
+/**
+ * Bytes as hex text, made as ONE string. Added to two characters at a time, the text is kept as a
+ * chain of thousands of small pieces (some 35 bytes of memory for every byte traced), and the trace
+ * of a session, 5000 records, came to 90 to 170 MB where it is 4 to 7 as plain strings.
+ */
 function hex(bytes: Uint8Array): string {
-  let out = '';
-  for (const b of bytes) out += b.toString(16).padStart(2, '0');
-  return out;
+  const parts = new Array<string>(bytes.length);
+  for (let i = 0; i < bytes.length; i++) parts[i] = HEX_PAIRS[bytes[i] as number] as string;
+  return parts.join('');
 }
 
 /** Owns one host connection and its 5250 session; feeds screens to a panel. */
