@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.15 - unreleased
+- Source colouring (SEU, PDM): on a C/END-EXEC line and on directive lines (/COPY, /FREE ...) the columns past 80, where SEU shows the date, kept the colour of the screen while every other line had them in the comment colour. They are coloured alike now.
 - Hotspots: a click on the left rim of a function-key button presses that key. The button is drawn a little wider than its label, and a click on its left edge fell on the blank before the label: the cursor moved there instead, and with Enter at cursor click on, Enter was sent (a user clicked F9=Retrieve and got "Type option number or command"). The position right before a function-key label now counts as the label; the one right after it always did.
 - Host code page 424 (Hebrew) is in the Host code page list, made from IBM's table like the other single-byte pages. Not done: text is shown in the order the host sends it (no right-to-left handling), there is no Hebrew keyboard layer, and no tester has used it yet.
 

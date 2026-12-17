@@ -568,6 +568,7 @@ function highlightRpg(lines: string[], firstColumn: number): Out[] {
       put(6, 6, Tok.Spec);
       put(7, 16, Tok.Keyword);
       st.sql = false;
+      tail();
       return out;
     }
     if (spec === 'C' && c7 === '+' && st.sql) {
@@ -587,6 +588,7 @@ function highlightRpg(lines: string[], firstColumn: number): Out[] {
       const m = /^\/[A-Za-z-]+/.exec(seg(7, 80));
       if (m) paint(out, at(7), at(7) + m[0].length, Tok.Keyword);
       expr(7 + (m?.[0].length ?? 1), 80);
+      tail();
       return out;
     }
 

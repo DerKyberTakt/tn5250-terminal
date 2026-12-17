@@ -53,6 +53,11 @@ describe('RPG fixed format', () => {
     expect(kindOf('rpg', lines[1] as string, ':WNAME', lines)).toBe(Tok.Variable);
     expect(kindOf('rpg', lines[2] as string, 'END-EXEC', lines)).toBe(Tok.Keyword);
   });
+  it('colours what stands past column 80 (the date SEU shows there) on every kind of line alike', () => {
+    const wide = (s: string): string => s.padEnd(80) + ' 000000';
+    const lines = [wide('     C/EXEC SQL'), wide('     C+ CLOSE C1'), wide('     C/END-EXEC'), wide('     C                   IF        %OPEN(QSYSPRT)'), wide('      /COPY QCPYSRC,PROTOS')];
+    for (const line of lines) expect(kindOf('rpg', line, '000000', lines)).toBe(Tok.Comment);
+  });
 });
 
 describe('RPG free format', () => {
