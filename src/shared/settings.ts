@@ -487,6 +487,14 @@ export function describeChange(key: ConnectionField, before: TerminalSettings, a
   return `${CONNECTION_FIELD_LABELS[key]}: ${showValue(key, before[key])} -> ${showValue(key, after[key])}`;
 }
 
+/**
+ * What the notice after a save says (no full stop at the end). A change of the host code page is named in
+ * it: that value decides every letter on the screen, and one press in its list is enough to change it.
+ */
+export function saveNotice(said: string, changes: readonly ConnectionField[], before: TerminalSettings, after: TerminalSettings): string {
+  return changes.includes('codePage') ? `${said}. ${describeChange('codePage', before, after)}` : said;
+}
+
 /** An open terminal tab as the reload planner sees it. */
 export interface OpenTab<T> {
   tab: T;

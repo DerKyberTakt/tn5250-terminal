@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ACS_KEYMAP } from '../../src/shared/keymap';
-import { SETTINGS_DEFAULTS, connectionChanges, describeChange, diffSettings, effectiveKeymap, reloadPlan, resolveSettings } from '../../src/shared/settings';
+import { SETTINGS_DEFAULTS, connectionChanges, describeChange, diffSettings, effectiveKeymap, reloadPlan, resolveSettings, saveNotice } from '../../src/shared/settings';
 
 describe('settings', () => {
   it('sessions inherit defaults and keep only differences', () => {
@@ -76,5 +76,16 @@ describe('settings', () => {
     const defaults = { ...SETTINGS_DEFAULTS, keymap: { NumpadAdd: 'fieldExit' as const } };
     const resolved = resolveSettings(defaults, { host: 'x', keymap: { 'Shift+Enter': 'newline' } });
     expect(resolved.keymap).toEqual({ NumpadAdd: 'fieldExit', 'Shift+Enter': 'newline' });
+  });
+});
+
+describe('the notice after a save', () => {
+  it('names a change of the host code page, and nothing else', () => {
+    const before = resolveSettings(SETTINGS_DEFAULTS, { host: 'h' });
+    const after = { ...before, codePage: 273, screenSize: '27x132' as const };
+    expect(saveNotice('Settings saved', connectionChanges(before, after), before, after)).toBe('Settings saved. Host Code Page: 37 -> 273');
+    const size = { ...before, screenSize: '27x132' as const };
+    expect(saveNotice('Settings applied', connectionChanges(before, size), before, size)).toBe('Settings applied');
+    expect(saveNotice('Settings saved', [], before, before)).toBe('Settings saved');
   });
 });
