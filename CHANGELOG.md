@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.15 - unreleased
+- A Sponsor link (GitHub Sponsors) on the extension's page and in the Extensions view.
 - Settings: the Host Code Page and Keyboard Type lists open on a click, on typing or on an arrow key, no longer whenever the keyboard arrives in the box (Tab, or the window coming back to the front): the open list lay over the rows under it, and a press meant for one of those could choose a code page (the entry under 037 is 273, with which a 037 host shows German letters). The notice after a save names a change of the host code page.
 - Source colouring (SEU, PDM): on a C/END-EXEC line and on directive lines (/COPY, /FREE ...) the columns past 80, where SEU shows the date, kept the colour of the screen while every other line had them in the comment colour. They are coloured alike now.
 - Hotspots: a click on the left rim of a function-key button presses that key. The button is drawn a little wider than its label, and a click on its left edge fell on the blank before the label: the cursor moved there instead, and with Enter at cursor click on, Enter was sent (a user clicked F9=Retrieve and got "Type option number or command"). The position right before a function-key label now counts as the label; the one right after it always did.

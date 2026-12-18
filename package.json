@@ -5,6 +5,9 @@
   "version": "0.2.14",
   "publisher": "DerKyberTakt",
   "license": "MIT",
+  "sponsor": {
+    "url": "https://github.com/sponsors/DerKyberTakt"
+  },
   "private": true,
   "repository": {
     "type": "git",
