@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.15 - unreleased
+- Source colouring (SEU): the colours also come on a host in another language. The screen was known by the English word "Columns" in its heading, so SEU on a German host (or any other language) stayed in one colour; it is now known by the shape of that heading and the SEU==> line under it. In SQL source the handler conditions (SQLEXCEPTION, SQLWARNING, NOT FOUND, SQLSTATE) are coloured as keywords.
 - A Sponsor link (GitHub Sponsors) on the extension's page and in the Extensions view.
 - Settings: the Host Code Page and Keyboard Type lists open on a click, on typing or on an arrow key, no longer whenever the keyboard arrives in the box (Tab, or the window coming back to the front): the open list lay over the rows under it, and a press meant for one of those could choose a code page (the entry under 037 is 273, with which a 037 host shows German letters). The notice after a save names a change of the host code page.
 - Source colouring (SEU, PDM): on a C/END-EXEC line and on directive lines (/COPY, /FREE ...) the columns past 80, where SEU shows the date, kept the colour of the screen while every other line had them in the comment colour. They are coloured alike now.

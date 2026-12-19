@@ -86,6 +86,7 @@ const SQL_KEYWORDS = words(`
   double real float boolean graphic vargraphic varbinary binary current schema system nolock ur cs rs rr nc
   include sqlca sqlda describe prepare execute immediate get diagnostics connect disconnect release lock share
   exclusive mode result sets new old referencing each statement after before instead of option naming
+  sqlexception sqlwarning sqlstate sqlcode found
 `);
 
 const DDS_KEYWORDS_HINT = /^[A-Z][A-Z0-9]{1,9}$/;
@@ -853,12 +854,23 @@ export function languageFromContent(lines: string[], firstColumn: number): Sourc
 // SEU screen detection
 
 const SEQ = /^(\d{4}\.\d{2}|\d{6,7}|'{7}|,{7})/;
+/**
+ * The heading's first entry, "Columns . . . :    1  71": a label, the dots, the colon and the
+ * first and last column shown. The label is in the language of the host ("Columns" is English),
+ * so it is known by its shape; the SEU==> line under it says that the screen is SEU.
+ */
+const SEU_COLUMNS = /^\s*\S[^:]*?\s\.\s*\.\s*\.\s*:\s*(\d+)\s+(\d+)/;
+/**
+ * The line above the first and under the last record ("*** Beginning of data ***", "*** End of
+ * data ***", in the language of the host): asterisks, words, asterisks, and no sequence number.
+ */
+const SEU_DATA_MARKER = /^\s*\*{5,}\s+\S.*\s\*{5,}\s*$/;
 
 /** Recognises an SEU edit/browse screen and returns its source lines. */
 export function detectSeu(s: ScreenSnapshot): SeuScreen | undefined {
   if (s.rows < 10) return undefined;
   const head = rowText(s, 0);
-  const cm = /Columns\s*\.\s*\.\s*\.\s*:\s*(\d+)\s+(\d+)/.exec(head);
+  const cm = SEU_COLUMNS.exec(head);
   if (!cm) return undefined;
   let seuLine = false;
   let fmtLang: SourceLang | undefined;
@@ -886,7 +898,7 @@ export function detectSeu(s: ScreenSnapshot): SeuScreen | undefined {
     const fieldCol = longFieldStart.get(r);
     const seqOk = SEQ.test(t.trimStart().slice(0, 7)) || SEQ.test(t.slice(0, 7));
     if (fieldCol === undefined && !seqOk) continue;
-    if (/\*{5,}\s*(Beginning|End) of data/i.test(t)) continue;
+    if (SEU_DATA_MARKER.test(t)) continue;
     const col = fieldCol ?? 8;
     const raw = t.slice(col).replace(/\0/g, ' ');
     lines.push({ row: r, col, text: raw });

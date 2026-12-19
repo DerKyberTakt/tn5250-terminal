@@ -146,6 +146,15 @@ describe('SQL', () => {
     expect(kindOf('sql', lines[2] as string, 'only', lines)).toBe(Tok.Comment);
     expect(kindOf('sql', lines[2] as string, 'ORDER', lines)).toBe(Tok.Keyword);
   });
+  it('colours the conditions of a handler as keywords, the whole word', () => {
+    const mixed = '  DECLARE CONTINUE HANDLER FOR SQLException';
+    expect(kindOf('sql', mixed, 'SQLException')).toBe(Tok.Keyword);
+    expect(kindOf('sql', mixed, 'Exception')).toBe(Tok.Keyword);
+    const upper = "  DECLARE EXIT HANDLER FOR SQLWARNING, NOT FOUND, SQLSTATE '38999'";
+    expect(kindOf('sql', upper, 'SQLWARNING')).toBe(Tok.Keyword);
+    expect(kindOf('sql', upper, 'FOUND')).toBe(Tok.Keyword);
+    expect(kindOf('sql', upper, 'SQLSTATE')).toBe(Tok.Keyword);
+  });
 });
 
 describe('language detection', () => {
@@ -206,7 +215,12 @@ describe('C', () => {
 });
 
 /** A synthetic 24x80 SEU edit screen: sequence-number field + source field per data line. */
-function seuScreen(file: string, source: string[], fmt = ' FMT **  ...+... 1 ...+... 2 ...+... 3 ...+... 4 ...+... 5 ...+... 6 ...+... 7'): ScreenSnapshot {
+function seuScreen(
+  file: string,
+  source: string[],
+  fmt = ' FMT **  ...+... 1 ...+... 2 ...+... 3 ...+... 4 ...+... 5 ...+... 6 ...+... 7',
+  words = { columns: 'Columns', mode: 'Edit', begin: 'Beginning of data', end: 'End of data' },
+): ScreenSnapshot {
   const rows = 24;
   const cols = 80;
   const lines: string[] = Array.from({ length: rows }, () => ' '.repeat(cols));
@@ -214,11 +228,11 @@ function seuScreen(file: string, source: string[], fmt = ' FMT **  ...+... 1 ...
   const put = (r: number, text: string): void => {
     lines[r] = (text + ' '.repeat(cols)).slice(0, cols);
   };
-  put(0, ` Columns . . . :    1  71           Edit                       MYLIB/${file}`);
+  put(0, ` ${words.columns} . . . :    1  71           ${words.mode.padEnd(27)}MYLIB/${file}`);
   put(1, ' SEU==>                                                              MYMBR');
   fields.push({ start: 1 * cols + 8, length: 60, bypass: false });
   put(2, fmt);
-  put(3, '        *************** Beginning of data *************************************');
+  put(3, `        *************** ${words.begin} *************************************`);
   source.forEach((s, i) => {
     const r = 4 + i;
     put(r, `${String(i + 1).padStart(4, '0')}.00 ${s}`.replace(/^(.{7}) /, '$1 '));
@@ -226,7 +240,7 @@ function seuScreen(file: string, source: string[], fmt = ' FMT **  ...+... 1 ...
     fields.push({ start: r * cols, length: 7, bypass: false });
     fields.push({ start: r * cols + 8, length: 71, bypass: false });
   });
-  put(4 + source.length, '        ****************** End of data ****************************************');
+  put(4 + source.length, `        ****************** ${words.end} ****************************************`);
   put(21, ' F3=Exit   F4=Prompt   F5=Refresh   F9=Retrieve   F10=Cursor   F11=Toggle');
   return { rows, cols, text: lines.join(''), fields, attrs: new Array(rows * cols).fill(0), cursor: { row: 4, col: 8 } };
 }
@@ -240,6 +254,26 @@ describe('SEU screen detection', () => {
     expect(seu?.sourceFile).toBe('QCLLESRC');
     expect(seu?.lines.map((l) => l.row)).toEqual([4, 5, 6]);
     expect(seu?.lines[0]?.col).toBe(8);
+  });
+  it('knows SEU by the shape of its heading, in whatever language the host shows it', () => {
+    // The words of a German system as an example (not copied from a real screen): only the
+    // "label . . . : from to" shape and the SEU==> line are relied on.
+    const german = { columns: 'Spalten', mode: 'Editieren', begin: 'Datenanfang', end: 'Datenende' };
+    const s = seuScreen('QCLLESRC', ['             PGM', '             ENDPGM'], undefined, german);
+    const seu = detectSeu(s);
+    expect(seu?.lang).toBe('cl');
+    expect(seu?.firstColumn).toBe(1);
+    expect(seu?.sourceFile).toBe('QCLLESRC');
+    expect(seu?.lines.map((l) => l.row)).toEqual([4, 5]);
+    const cells = highlightScreen(s) as Uint8Array;
+    expect(cells[4 * 80 + 8 + 13]).toBe(Tok.Keyword);
+  });
+  it('leaves out the begin and end of data lines in any language, also when they sit in a field', () => {
+    const german = { columns: 'Spalten', mode: 'Anzeigen', begin: 'Datenanfang', end: 'Datenende' };
+    const s = seuScreen('QCLLESRC', ['             PGM'], undefined, german);
+    // A host that sends the marker lines as fields, like the data lines.
+    s.fields.push({ start: 3 * 80 + 8, length: 71, bypass: false }, { start: 5 * 80 + 8, length: 71, bypass: false });
+    expect(detectSeu(s)?.lines.map((l) => l.row)).toEqual([4]);
   });
   it('colours cells on the screen', () => {
     const s = seuScreen('QCLLESRC', ['             PGM']);
