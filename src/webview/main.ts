@@ -1,7 +1,7 @@
 import type { ConnectionStatus, HostToWebview, KeyEventInfo, OiaState, TerminalConfig, WebviewToHost } from '../shared/protocol';
 import { DEFAULT_OIA } from '../shared/protocol';
 import { classifyKey, keyName, type Keymap } from '../shared/keymap';
-import { doubleClickRange, fieldRanges, hotspotAt, tripleClickRange, urlAt } from '../shared/screenText';
+import { doubleClickRange, fieldRanges, hotspotForClick, tripleClickRange, urlAt } from '../shared/screenText';
 import { SETTINGS_DEFAULTS, effectiveKeymap } from '../shared/settings';
 import { ModifierTap, isBareModifier, isPassThrough, toKeyEventInfo, zoomActionFor } from './keyboard';
 import { ImeInput, imeFieldGone, imeForCursor, pressKeepsFocus, reseatsOnFocus, isImeKey, type ImeScreen } from './ime';
@@ -202,7 +202,7 @@ function toggleRuleLine(): void {
 function applyConfig(): void {
   const st = config.settings;
   const root = document.documentElement.style;
-  keymap = effectiveKeymap(st.keymap ?? {});
+  keymap = effectiveKeymap(st.keymap ?? {}, config.host);
   renderer.setTheme({
     background: st.colorBackground,
     cursor: st.colorCursor,
@@ -669,7 +669,7 @@ function handleHotspot(cell: { row: number; col: number }): boolean {
       return true;
     }
   }
-  const hs = hotspotAt(line, cell.col, { pf: st.hotspotsPF, fp: st.hotspotsFP, f: st.hotspotsF, number: st.hotspotsNumber });
+  const hs = hotspotForClick(line, cell.col, { pf: st.hotspotsPF, fp: st.hotspotsFP, f: st.hotspotsF, number: st.hotspotsNumber });
   if (!hs) return false;
   if (hs.kind === 'key') post({ type: 'action', action: hs.action });
   else {

@@ -26,6 +26,7 @@ export const CODE_PAGES: readonly CodePageEntry[] = [
   { ccsid: 870, label: '870 Latin-2: Czech, Slovak, Polish, Hungarian, Croatian, Romanian ...', words: LATIN2 },
   { ccsid: 871, label: '871 Iceland', words: ['icelandic'] },
   { ccsid: 875, label: '875 Greece', words: ['greek'] },
+  { ccsid: 424, label: '424 Hebrew', words: ['israel', 'israeli'] },
   { ccsid: 1025, label: '1025 Cyrillic', words: ['bulgarian', 'bulgaria', 'russian', 'russia', 'macedonian', 'macedonia', 'serbian', 'serbia'] },
   { ccsid: 1026, label: '1026 Turkey', words: ['turkish'] },
   { ccsid: 1140, label: '1140 United States (euro)', words: ENGLISH_US },

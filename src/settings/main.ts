@@ -13,7 +13,7 @@ import {
   resolveSettings,
   type SessionOverrides,
   type TerminalSettings,
-  type TitlePart, connectionChanges, isConnectionField, reloadPlan,} from '../shared/settings';
+  type TitlePart, connectionChanges, isConnectionField, reloadPlan, saveNotice,} from '../shared/settings';
 import type { AgentSettings, AgentStatus, HostToSettings, OpenTabInfo, SettingsToHost } from '../shared/settingsProtocol';
 import { buildDemoScreen } from '../engine/demoScreen';
 import { Renderer } from '../webview/renderer';
@@ -937,14 +937,14 @@ function automaticKeyboardType(): string {
 }
 
 let comboCount = 0;
-/** Set while the page puts the focus back into a drop-down it just redrew: that focus must not open the list. */
-let comboQuiet = false;
 
 /**
  * The host code page and the keyboard type: a drop-down with typing that narrows it (a combobox).
- * Closed it is one line with the current choice; click or focus opens the list below it, typing
- * filters, Up/Down/Home/End move, Enter or a click chooses, Esc, Tab or a click elsewhere closes
- * and goes back to the current choice. The logic is in shared/comboModel.ts.
+ * Closed it is one line with the current choice; a click, typing or an arrow key opens the list
+ * below it, typing filters, Up/Down/Home/End move, Enter or a click chooses, Esc, Tab or a click
+ * elsewhere closes and goes back to the current choice. The keyboard arriving in the box (Tab, the
+ * window coming back to the front) does not open the list: it lies over the rows under the box, and
+ * a press meant for one of those would choose a code page. The logic is in shared/comboModel.ts.
  */
 function filterList(which: 'codePage' | 'keyboardType', key: Key): HTMLElement {
   const id = `combo${++comboCount}`;
@@ -1010,23 +1010,16 @@ function filterList(which: 'codePage' | 'keyboardType', key: Key): HTMLElement {
       setValue(key, o.value);
       // A change of code page redraws the whole page: the keyboard goes back to the new box.
       const again = document.querySelector<HTMLInputElement>(`input.combo-input[data-combo-key="${key}"]`);
-      if (again && again !== input) {
-        comboQuiet = true;
-        again.focus();
-        comboQuiet = false;
-      }
+      if (again && again !== input) again.focus();
     }
     input.value = model.currentLabel();
     render();
   };
 
   input.value = model.currentLabel();
+  // Focus alone only marks the text, so that typing replaces it; see the note above.
   input.onfocus = () => {
-    if (!model.isOpen && !comboQuiet) {
-      model.open();
-      input.select();
-      render();
-    }
+    if (!model.isOpen) input.select();
   };
   input.onclick = () => {
     if (!model.isOpen) {
@@ -1317,7 +1310,7 @@ function renderFieldInner(f: FieldSpec): HTMLElement | undefined {
  */
 function renderKeyTables(query: string): HTMLElement[] {
   const q = query.trim().toLowerCase();
-  const map = effectiveKeymap(values.keymap);
+  const map = effectiveKeymap(values.keymap, hostKind);
   const keysFor = (action: KeyAction): string[] => Object.entries(map).filter(([, a]) => a === action).map(([k]) => k);
   // "key:F1" (a click on the visual keyboard) keeps the functions bound to that key cap, not every name containing "f1".
   const code = query.trim().startsWith('key:') ? query.trim().slice(4) : undefined;
@@ -1387,7 +1380,7 @@ function actionLabel(action: KeyAction): string {
  * pf13) does not count as a key the user has.
  */
 function missingDefaults(): Array<{ action: KeyAction; label: string; keys: string[] }> {
-  const effective = effectiveKeymap(values.keymap);
+  const effective = effectiveKeymap(values.keymap, hostKind);
   const overridden = new Set(Object.values(values.keymap));
   const out: Array<{ action: KeyAction; label: string; keys: string[] }> = [];
   for (const g of KEY_ACTION_GROUPS) {
@@ -1454,7 +1447,7 @@ function shiftOnLetterNote(name: string): string {
 function assignKey(name: string, note?: string): void {
   if (!capturing) return;
   const action = capturing;
-  const previous = effectiveKeymap(values.keymap)[name];
+  const previous = effectiveKeymap(values.keymap, hostKind)[name];
   const before = values.keymap;
   values.keymap = { ...values.keymap, [name]: action };
   unignoreWarning(action);
@@ -1488,7 +1481,7 @@ function setKeyDown(code: string, down: boolean): void {
  */
 function renderVisualKeyboard(search: HTMLInputElement): HTMLElement {
   const vk = el('div', 'vk');
-  const map = effectiveKeymap(values.keymap);
+  const map = effectiveKeymap(values.keymap, hostKind);
   let keyboard: HTMLElement;
   let bar: HTMLElement;
   const refresh = (): void => {
@@ -1847,8 +1840,9 @@ function renderButtons(): void {
   save.disabled = !dirty;
   save.onclick = () => {
     const original = selected < 0 ? defaults : resolveSettings(defaults, sessions[selected] ?? { host: '' });
-    pendingSave = { target: selected, snapshot: stable(values), at: Date.now() };
-    post({ type: 'save', target: selected, values, connectionChanges: connectionChanges(original, values) });
+    const changes = connectionChanges(original, values);
+    pendingSave = { target: selected, snapshot: stable(values), at: Date.now(), notice: saveNotice('Settings saved', changes, original, values) };
+    post({ type: 'save', target: selected, values, connectionChanges: changes });
   };
   bar.append(save);
   const cancel = el('button', 'secondary', 'Revert');
@@ -1994,7 +1988,7 @@ function stable(v: unknown): string {
  * once they stop, the page only clears the dirty state, updates the sidebar and toasts "saved"
  * instead of rebuilding itself (which used to throw the scroll position to the top).
  */
-let pendingSave: { target: number; snapshot: string; at: number } | undefined;
+let pendingSave: { target: number; snapshot: string; at: number; notice: string } | undefined;
 let saveSettle: ReturnType<typeof setTimeout> | undefined;
 const SAVE_ANSWER_MS = 30000;
 const SAVE_SETTLE_MS = 150;
@@ -2017,7 +2011,8 @@ function finishSave(): void {
   }
   refreshChrome();
   renderButtons();
-  toast('Settings saved.');
+  // A host that tells of the save itself (the desktop app's own toast) marks the page: one notice, not two.
+  if (!document.documentElement.hasAttribute('data-host-notices')) toast(`${p.notice}.`);
 }
 
 /** The host answered Save Agent Settings (more than once while VS Code writes them): the page is clean again. */

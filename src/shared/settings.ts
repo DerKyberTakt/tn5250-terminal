@@ -347,7 +347,7 @@ tabIcon: '',
   alarm: true,
   keyClick: false,
   errorSound: false,
-  pcCommands: 'ask',
+  pcCommands: 'links',
   subfileScrollBar: false,
 
   keymap: {},
@@ -487,6 +487,14 @@ export function describeChange(key: ConnectionField, before: TerminalSettings, a
   return `${CONNECTION_FIELD_LABELS[key]}: ${showValue(key, before[key])} -> ${showValue(key, after[key])}`;
 }
 
+/**
+ * What the notice after a save says (no full stop at the end). A change of the host code page is named in
+ * it: that value decides every letter on the screen, and one press in its list is enough to change it.
+ */
+export function saveNotice(said: string, changes: readonly ConnectionField[], before: TerminalSettings, after: TerminalSettings): string {
+  return changes.includes('codePage') ? `${said}. ${describeChange('codePage', before, after)}` : said;
+}
+
 /** An open terminal tab as the reload planner sees it. */
 export interface OpenTab<T> {
   tab: T;
@@ -526,9 +534,15 @@ export function reloadPlan<T>(
   return out;
 }
 
-/** The effective keymap: ACS layout with the session's overrides applied. */
-export function effectiveKeymap(overrides: Record<string, KeyAction | null>): Keymap {
-  const map: Keymap = { ...ACS_KEYMAP };
+/**
+ * Keys the desktop app binds on top of the ACS layout. In VS Code they belong to the editor
+ * (Ctrl+P is Quick Open there) and stay unbound, so they pass through to it.
+ */
+export const DESKTOP_KEYMAP: Keymap = { 'Ctrl+P': 'printScreen', 'Meta+P': 'printScreen' };
+
+/** The effective keymap: ACS layout (plus the desktop app's own keys there) with the session's overrides applied. */
+export function effectiveKeymap(overrides: Record<string, KeyAction | null>, host: 'vscode' | 'desktop' = 'vscode'): Keymap {
+  const map: Keymap = host === 'desktop' ? { ...ACS_KEYMAP, ...DESKTOP_KEYMAP } : { ...ACS_KEYMAP };
   for (const [key, action] of Object.entries(overrides)) {
     if (action === null) delete map[key];
     else map[key] = action;

@@ -1,6 +1,8 @@
 /**
  * What the emulator does with a PC command the host sends through STRPCCMD (PC Organizer).
  * - links: http(s) links open in the default browser at once, other commands ask first
+ *   (the default since 0.4.0 / 0.3.0: a program that opens a page for every record made
+ *   its user confirm every one; a command that is not a link still asks)
  * - ask: every command, links included, asks first
  * - all: everything runs without asking (what PC Organizer and tn5250j do)
  * - off: the host's own "PCO.EXE is not active" screen is shown, nothing runs

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ACS_KEYMAP } from '../../src/shared/keymap';
-import { SETTINGS_DEFAULTS, connectionChanges, describeChange, diffSettings, effectiveKeymap, reloadPlan, resolveSettings } from '../../src/shared/settings';
+import { SETTINGS_DEFAULTS, connectionChanges, describeChange, diffSettings, effectiveKeymap, reloadPlan, resolveSettings, saveNotice } from '../../src/shared/settings';
 
 describe('settings', () => {
   it('sessions inherit defaults and keep only differences', () => {
@@ -20,6 +20,16 @@ describe('settings', () => {
     expect(map['Ctrl+Q']).toBe('sysreq');
     expect(map.F3).toBe(ACS_KEYMAP.F3);
     expect(effectiveKeymap({})).toEqual(ACS_KEYMAP);
+  });
+
+  it("the desktop app prints the screen on Ctrl+P and Cmd+P; in VS Code those keys stay the editor's", () => {
+    expect(effectiveKeymap({}, 'desktop')['Ctrl+P']).toBe('printScreen');
+    expect(effectiveKeymap({}, 'desktop')['Meta+P']).toBe('printScreen');
+    expect(effectiveKeymap({}, 'vscode')['Ctrl+P']).toBeUndefined();
+    expect(effectiveKeymap({})['Ctrl+P']).toBeUndefined();
+    // The user's own choice wins on the desktop too: another action, or none.
+    expect(effectiveKeymap({ 'Ctrl+P': 'pf9' }, 'desktop')['Ctrl+P']).toBe('pf9');
+    expect(effectiveKeymap({ 'Ctrl+P': null }, 'desktop')['Ctrl+P']).toBeUndefined();
   });
 
   it('lists the connection fields that changed, with readable rows', () => {
@@ -66,5 +76,16 @@ describe('settings', () => {
     const defaults = { ...SETTINGS_DEFAULTS, keymap: { NumpadAdd: 'fieldExit' as const } };
     const resolved = resolveSettings(defaults, { host: 'x', keymap: { 'Shift+Enter': 'newline' } });
     expect(resolved.keymap).toEqual({ NumpadAdd: 'fieldExit', 'Shift+Enter': 'newline' });
+  });
+});
+
+describe('the notice after a save', () => {
+  it('names a change of the host code page, and nothing else', () => {
+    const before = resolveSettings(SETTINGS_DEFAULTS, { host: 'h' });
+    const after = { ...before, codePage: 273, screenSize: '27x132' as const };
+    expect(saveNotice('Settings saved', connectionChanges(before, after), before, after)).toBe('Settings saved. Host Code Page: 37 -> 273');
+    const size = { ...before, screenSize: '27x132' as const };
+    expect(saveNotice('Settings applied', connectionChanges(before, size), before, size)).toBe('Settings applied');
+    expect(saveNotice('Settings saved', [], before, before)).toBe('Settings saved');
   });
 });

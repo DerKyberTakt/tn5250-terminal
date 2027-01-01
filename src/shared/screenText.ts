@@ -258,6 +258,22 @@ export function hotspotAt(line: string, col: number, opt: HotspotOptions): Hotsp
   return undefined;
 }
 
+/**
+ * The hotspot a click on a column means. The blank right after a word has always counted as
+ * that word (see wordAt); the blank right before a function-key label now counts as that key
+ * too: its button is drawn a little wider than its text, so a click on the left rim of the
+ * button falls on the position before it. (Seen in a user's trace: the click went one position
+ * left of `F9=Retrieve`, moved the cursor there and, with Enter at cursor click on, sent Enter
+ * instead of F9.) Only function keys: a menu number has no button.
+ */
+export function hotspotForClick(line: string, col: number, opt: HotspotOptions): Hotspot | undefined {
+  const exact = hotspotAt(line, col, opt);
+  if (exact) return exact;
+  if (col < 0 || col >= line.length || line.charAt(col) !== ' ') return undefined;
+  const after = hotspotAt(line, col + 1, opt);
+  return after?.kind === 'key' && after.start === col + 1 ? after : undefined;
+}
+
 /** Spans of function-key labels on a line (for 3-D buttons). */
 export function keyLabelsIn(line: string): Array<{ start: number; length: number; action: KeyAction }> {
   const out: Array<{ start: number; length: number; action: KeyAction }> = [];
