@@ -687,7 +687,7 @@ export class DataStreamProcessor {
     };
     const savedFields = s.fields.filter(touches);
     s.fields = s.fields.filter((f) => !touches(f));
-    const win: GuiWindow = { row, col, depth, width, rows, cols, saved, savedFields, title, footer, restrictCursor: ((data[0] ?? 0) & 0x80) !== 0, wdsf: data.slice() };
+    const win: GuiWindow = { row, col, depth, width, rows, cols, saved, savedFields, title, footer, restrictCursor: ((data[0] ?? 0) & 0x80) !== 0, attr, wdsf: data.slice() };
     // Draw: every rectangle cell starts as null, then the border.
     for (let r = 0; r < rows; r++) s.buffer.fill(0, s.addr(row + r, col), s.addr(row + r, col + cols));
     const put = (r: number, c: number, b: number): void => {

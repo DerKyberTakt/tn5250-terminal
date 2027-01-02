@@ -152,4 +152,19 @@ describe('enhanced 5250: window titles', () => {
     expect(screen.rowText(12, cp).slice(31, 53)).toBe('F12=Cancel------------');
     expect(screen.toSnapshot(cp).gui?.windows[0]).toMatchObject({ row: 6, col: 29, rows: 7, cols: 26, title: { text: 'Options', align: 'center' } });
   });
+
+  it('the right border keeps its colour on a row where the host wrote over the attribute before it', () => {
+    const { screen, proc } = setup();
+    const body = 'd951' + '00' + '0000' + '05' + '14' + border;
+    proc.process(hexToBytes('04110000' + '11071e' + wdsf(body) + '04520000'));
+    const before = screen.addr(7, 52); // first window row, the position before the right border
+    expect(screen.toSnapshot(cp).attrs[before]).toBe(0x3b);
+    // A line of text that ends in the last window column: its ending attribute lands on that position.
+    proc.process(hexToBytes('04110000' + '110821' + '20' + e('Show all customers') + '110835' + '20' + '04520000'));
+    expect(screen.buffer[before]).toBe(0x20);
+    const snap = screen.toSnapshot(cp);
+    expect(snap.attrs[before]).toBe(0x3b);
+    expect(snap.attrs[screen.addr(8, 52)]).toBe(0x3b);
+    expect(snap.text[before + 1]).toBe('|');
+  });
 });

@@ -217,6 +217,8 @@ export interface GuiWindow {
   footer?: GuiText;
   /** Create Window flag bit 0: the cursor stays inside the window until Unrestricted Window Cursor Movement. */
   restrictCursor: boolean;
+  /** The border's display attribute. */
+  attr?: number;
   /** The Create Window structured field as received (after class and type), replayed by Save Screen. */
   wdsf: Uint8Array;
 }
@@ -503,8 +505,17 @@ export class Screen {
     // Non-display fields (passwords) leave the engine as blanks: the webview never holds
     // their characters, whatever it does with the snapshot.
     const hidden = this.hiddenCells();
+    // The position before a window's right border is the border's attribute. A host that writes
+    // over it (the ending attribute of a field in the last window column, a cleared line) would
+    // leave the border character in the colour of the text before it, row by row.
+    const border = new Map<number, number>();
+    for (const w of this.windows) {
+      const c = w.width + 3;
+      if (w.attr === undefined || c >= w.cols) continue;
+      for (let r = 1; r <= w.depth && r < w.rows; r++) border.set(this.addr(w.row + r, w.col + c), w.attr);
+    }
     for (let i = 0; i < this.size; i++) {
-      const b = this.buffer[i] as number;
+      const b = border.get(i) ?? (this.buffer[i] as number);
       if (isAttribute(b)) {
         attrs[i] = b;
         text += ' ';

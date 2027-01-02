@@ -2,6 +2,7 @@
 
 ## 0.2.16 - unreleased
 - Signed numeric fields: the last position holds the sign and takes no digit any more. A digit typed there was kept, and the program reading the screen could end with a decimal data error (MCH0601). Now the key is refused with 0011; Field Exit, Field+ and Field- write the sign as before. In insert mode the digits move up to the last digit position only. A letter in such a field gives 0010 (it gave 0011).
+- A host window in the Classic style with the enhanced interface on: the right border has one colour on every row. On a row where the program wrote up to the last window column, the border character took the colour of the text before it, so the border was thin on some rows and a solid block on others. The Enhanced style draws its own frame and was not affected.
 
 ## 0.2.15 - 2026-12-21
 - Source colouring (SEU): the colours also come on a host in another language. The screen was known by the English word "Columns" in its heading, so SEU on a German host (or any other language) stayed in one colour; it is now known by the shape of that heading and the SEU==> line under it. In SQL source the handler conditions (SQLEXCEPTION, SQLWARNING, NOT FOUND, SQLSTATE) are coloured as keywords.
