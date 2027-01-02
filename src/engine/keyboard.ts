@@ -72,7 +72,7 @@ export const OPERATOR_ERRORS: Record<string, string> = {
   '0008': 'Field requires alphabetic characters',
   '0009': 'Field requires numeric characters',
   '0010': 'Only digits allowed in this field',
-  '0011': 'Key not valid in signed numeric field',
+  '0011': 'No data in the sign position of a signed numeric field: Field Exit, Field+ or Field-',
   '0012': 'No room to insert data',
   '0014': 'Mandatory fill field must be filled',
   '0016': 'Field minus not valid in this field',
@@ -819,17 +819,25 @@ export class Keyboard {
     }
     if (s.dbcs && this.typeDbcs(edit, ch)) return;
     if (!this.validChar(f, ch)) return;
+    // The last position of a signed numeric field holds the sign: no data key goes there,
+    // only Field Exit, Field Plus and Field Minus write it.
+    const signed = f.shift === 'signedNumeric';
+    if (signed && idx >= cells.length - 1) {
+      this.error('0011');
+      return;
+    }
+    const data = signed ? cells.slice(0, -1) : cells;
     const text = f.monocase ? ch.toUpperCase() : ch;
     const byte = this.codePage.encode(text);
     const cursor = s.cursor;
     this.state.autoAdvanced = false;
     if (this.state.insert) {
-      const last = s.buffer[cells[cells.length - 1]!];
+      const last = s.buffer[data[data.length - 1]!];
       if (last !== EBCDIC_NULL && last !== EBCDIC_BLANK) {
         this.error('0012');
         return;
       }
-      this.shiftRight(cells, idx);
+      this.shiftRight(data, idx);
     }
     s.buffer[cursor] = byte;
     this.setMdt(set);
@@ -992,7 +1000,7 @@ export class Keyboard {
         return true;
       case 'signedNumeric':
         if (!digit) {
-          this.error('0011');
+          this.error('0010');
           return false;
         }
         return true;

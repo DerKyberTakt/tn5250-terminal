@@ -790,3 +790,52 @@ describe('Refused keys (error sound)', () => {
     expect(session.state.refused).toBe(3);
   });
 });
+
+describe('the sign position of a signed numeric field', () => {
+  /** A 6-position signed numeric field (5 digits and the sign) at row 2 col 2, then a 6-char alpha field. */
+  const SIGNED = '04110008' + '110201' + '1d4700200006' + '110301' + '1d4000200006' + '130202' + '0452' + '0000';
+
+  it('takes no digit: the fifth digit leaves the cursor on the sign position, a sixth is refused with 0011', () => {
+    const h = harness();
+    h.host(SIGNED);
+    h.session.type('12345');
+    expect(h.screen.cursor).toBe(h.screen.fields[0]!.end - 1);
+    expect(h.state.errorMessage ?? '').toBe('');
+    h.session.type('6');
+    expect(h.state.errorMessage).toMatch(/^0011 /);
+    expect(text(h, 0).slice(0, 5)).toBe('12345');
+    expect(h.screen.fieldBytes(h.screen.fields[0]!)[5]).toBe(0x00);
+  });
+
+  it('Field Exit and Field Minus from the sign position write the sign there', () => {
+    for (const [key, sign] of [['fieldExit', ' '], ['fieldMinus', '-']] as const) {
+      const h = harness();
+      h.host(SIGNED);
+      h.session.type('12345');
+      h.session.press(key);
+      expect(text(h, 0), key).toBe('12345' + sign);
+      expect(h.screen.cursor, key).toBe(h.screen.fields[1]?.start);
+    }
+  });
+
+  it('a letter is refused with 0010', () => {
+    const h = harness();
+    h.host(SIGNED);
+    h.session.type('a');
+    expect(h.state.errorMessage).toMatch(/^0010 /);
+  });
+
+  it('insert moves digits up to the last digit position only, then reports 0012', () => {
+    const h = harness();
+    h.host(SIGNED);
+    h.session.type('1234');
+    h.session.press('home');
+    h.session.press('insert');
+    h.session.type('9');
+    expect(text(h, 0).slice(0, 5)).toBe('91234');
+    expect(h.screen.fieldBytes(h.screen.fields[0]!)[5]).toBe(0x00);
+    h.session.type('8');
+    expect(h.state.errorMessage).toMatch(/^0012 /);
+    expect(text(h, 0).slice(0, 5)).toBe('91234');
+  });
+});
